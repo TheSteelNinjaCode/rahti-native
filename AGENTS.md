@@ -179,3 +179,15 @@ It requires `0.0.89`, matching the current publishing checkout. The path names
 `../rahti`, not `../rahti-dev` where framework work happens: what these tests
 run against should be what actually ships. That release has to land before
 this package can. See `PUBLISHING.md`.
+
+## Release Loop
+
+This repository is stage 2 of the Rahti release loop, described in full in
+`../rahti-dev/PUBLISHING.md`; `PUBLISHING.md` here covers this package's own
+publish. It releases once per framework release, after `rahti` is on
+crates.io: bump the version and its pin, move the `rahti` dev-dependency to
+the new framework version, update the version strings in this guide and
+`PUBLISHING.md`, follow the framework's `rust-version`, run the commands
+above, commit `Release native <N> against Rahti <X>`, then publish
+`rahti-native` and `cargo-rahti-native`, in that order, with the owner's
+go-ahead. Afterwards `cargo install cargo-rahti-native` (stage 3).
