@@ -102,7 +102,7 @@ fn router(public: &std::path::Path) -> Router {
         .merge(rahti::ws::routes())
         .merge(rahti::client::routes())
         .fallback_service(tower_http::services::ServeDir::new(public))
-        .layer(axum::middleware::from_fn(rahti::csrf));
+        .layer(rahti::csrf());
 
     // Exactly what the generated shell does: the gate outermost, the security
     // headers under it.
