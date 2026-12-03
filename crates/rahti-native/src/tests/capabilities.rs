@@ -4,7 +4,7 @@
 use crate::capabilities::*;
 
 #[test]
-fn the_allowlist_is_the_five_it_says_it_is() {
+fn the_allowlist_is_exactly_what_it_says_it_is() {
     let names: Vec<&str> = commands().iter().map(|c| c.name).collect();
     assert_eq!(
         names,
@@ -14,8 +14,56 @@ fn the_allowlist_is_the_five_it_says_it_is() {
             "app_data_dir",
             "open_external",
             "choose_file",
+            "alert",
+            "confirm",
+            "notification_permission",
+            "notify",
+            "haptic",
         ]
     );
+}
+
+#[test]
+fn a_platform_is_offered_only_what_it_has() {
+    let names =
+        |platform: &str| -> Vec<&str> { commands_for(platform).iter().map(|c| c.name).collect() };
+
+    // A desktop has nothing to vibrate.
+    assert!(names("android").contains(&"haptic"));
+    assert!(!names("windows").contains(&"haptic"));
+    assert_eq!(names("android").len(), commands().len());
+
+    // Everything else is on both, and a name that is no platform gets that.
+    for shared in ["alert", "confirm", "notify", "notification_permission"] {
+        assert!(names("windows").contains(&shared), "{shared}");
+        assert!(names("other").contains(&shared), "{shared}");
+    }
+    assert_eq!(names("other"), names("windows"));
+}
+
+#[test]
+fn what_is_shown_to_the_user_is_cut_to_a_readable_length() {
+    // The text is the page's, and the page may be compromised.
+    assert_eq!(
+        dialog_text("  Delete it?\n\nThis cannot be undone.  "),
+        "Delete it?\n\nThis cannot be undone."
+    );
+    assert_eq!(dialog_text("a\u{0}b\u{7}c\r\nd"), "abc\nd");
+
+    let long = "x".repeat(DIALOG_TEXT_MAX + 500);
+    let shown = dialog_text(&long);
+    assert_eq!(shown.chars().count(), DIALOG_TEXT_MAX);
+    assert!(shown.ends_with('…'));
+
+    // A title is one line.
+    assert_eq!(title_text("Order\nready"), "Order ready");
+    assert_eq!(title_text(&"é".repeat(200)).chars().count(), TITLE_TEXT_MAX);
+
+    assert_eq!(
+        notification_text(&"y".repeat(1000)).chars().count(),
+        NOTIFICATION_TEXT_MAX
+    );
+    assert_eq!(notification_text(""), "");
 }
 
 #[test]

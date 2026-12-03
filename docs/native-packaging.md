@@ -657,7 +657,7 @@ configuration is read.
 
 In a browser, an XSS is a stolen session. In a native shell it is a stolen
 session **and** whatever the page can reach through the bridge. So the bridge
-is an allowlist, and it is five entries:
+is an allowlist, and this is all of it:
 
 | `invoke(...)` | `has(...)` | What it does |
 | --- | --- | --- |
@@ -666,6 +666,11 @@ is an allowlist, and it is five entries:
 | `app_data_dir` | `app-data-dir` | Where this installation keeps its data, for showing the user. |
 | `open_external` | `open-external` | Hands an `http`, `https` or `mailto` URL to the user's own browser. |
 | `choose_file` | `choose-file` | Opens the platform picker and returns what the user chose. |
+| `alert` | `alert` | Shows a message in the operating system's own dialog. |
+| `confirm` | `confirm` | Asks OK or Cancel in the operating system's own dialog, and returns which. |
+| `notification_permission` | `notification-permission` | Whether notifications are allowed: `granted`, `denied` or `prompt`. Asks the user when told to. |
+| `notify` | `notify` | Posts a notification, asking for the permission the first time. |
+| `haptic` | `haptic` | A short vibration that answers a touch. Android only. |
 
 Nothing runs a program. Nothing reads a path the page names — `choose_file`
 returns what a *human* selected, and that difference is the security model.
@@ -723,6 +728,63 @@ What the object has, and nothing else:
 | `version` | The installed application's version. |
 | `has(capability)` | Whether this package offers it. Capability names use hyphens: `open-external`. Always `false` on an `android.remote` hosted page. |
 | `invoke(command, payload)` | A promise. Command names use underscores: `open_external`. A name not on the allowlist is rejected before it reaches the shell. |
+
+### What the user is shown natively
+
+A WebView's own `alert` is a browser's, and a notification drawn in HTML is
+gone when the window is. So the things an application shows a person the
+operating system's way are part of every package: on without being asked for,
+with no key, no account and nothing to install.
+
+| Call | Payload | Returns | In a browser, fall back to |
+| --- | --- | --- | --- |
+| `invoke("alert", …)` | `{ message, title? }` | nothing, once it is dismissed | `window.alert(message)` |
+| `invoke("confirm", …)` | `{ message, title? }` | `true` for OK | `window.confirm(message)` |
+| `invoke("notification_permission", …)` | `{ request? }` | `"granted"`, `"denied"` or `"prompt"` | `Notification.permission` |
+| `invoke("notify", …)` | `{ title, body? }` | `true` when it was posted, `false` when the user has not allowed it | `new Notification(title, { body })` |
+| `invoke("haptic", …)` | `{ kind? }`: `light`, `medium`, `heavy`, `success`, `warning`, `error`, `selection` | nothing | `navigator.vibrate(10)` |
+
+```javascript
+const native = window.rahtiNative;
+
+async function removeOrder(id) {
+  const message = "Delete this order? This cannot be undone.";
+  const sure = native && native.has("confirm")
+    ? await native.invoke("confirm", { message, title: "Delete order" })
+    : window.confirm(message);
+  if (sure) await pp.rpc("delete_order", { id });
+}
+
+async function orderReady(order) {
+  if (native && native.has("notify")) {
+    await native.invoke("notify", { title: "Order ready", body: order.summary });
+  }
+}
+```
+
+- **A dialog's title defaults to the application's name**, and `message` and
+  `title` are cut to a readable length before they are shown.
+- **`notify` asks for the permission itself**, the first time it is called, so
+  one call is the whole of it. Call it when there is something to say, not at
+  launch: an application that asks before it has shown why is refused, and
+  Android stops asking once it has been. `notification_permission` with `request: true`
+  asks at a moment the page chooses instead, such as when somebody turns
+  reminders on.
+- **`haptic` is offered on Android only.** `has("haptic")` is `false` in a
+  Windows package, and the page does nothing.
+- **These are posted by the device while the application runs.** A message
+  from a server to an application that is closed is push, which needs an
+  account with a push service and is not part of this.
+
+They are safe for a page that has been compromised in the way the rest of the
+allowlist is: the text is the page's and may mislead, so nothing acts on what
+a dialog said and the page learns one boolean. The plugins behind them are
+called from the shell's Rust, and `capabilities/default.json` grants a page
+none of their own commands.
+
+What is deliberately not here, because a web page already has it: copying to the clipboard (`navigator.clipboard.writeText`),
+whether the device is online (`navigator.onLine`), and choosing a file to
+upload (`<input type="file">`).
 
 ### Pull to refresh
 
@@ -895,8 +957,10 @@ destroy the process without giving anything a chance to run.
 
 ## What native packaging does not give you
 
-Background services, exact alarms, home-screen widgets, biometrics, push
-notifications, system tray, global shortcuts, registry access and Windows Hello
-are **not** included and are not automatic. Each needs an optional Tauri plugin
+Dialogs and notifications posted by the device are included: see "What the
+user is shown natively". Background services, exact alarms, home-screen
+widgets, biometrics, push notifications from a server, system tray, global
+shortcuts, registry access and Windows Hello are **not** included and are not
+automatic. Each needs an optional Tauri plugin
 or platform code, added to `native/` — which is yours — and each is a native
 capability to be designed with the allowlist rules above in mind.

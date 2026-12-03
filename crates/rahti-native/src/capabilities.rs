@@ -32,6 +32,10 @@ pub enum Capability {
     Inspect,
     /// Hands something to another program, or to the user.
     Handoff,
+    /// Shows the user something in the operating system's own way: a dialog,
+    /// a notification, a tap in the hand. The page learns at most which
+    /// button a person pressed.
+    Present,
 }
 
 /// One entry in the bridge allowlist.
@@ -42,47 +46,105 @@ pub struct NativeCommand {
     /// The capability string `window.rahtiNative.has(...)` answers for: hyphens.
     pub capability: &'static str,
     pub kind: Capability,
+    /// The one platform that has it, or `None` for every platform. A package
+    /// on another platform does not offer it: `has` answers `false` there and
+    /// the page takes its fallback.
+    pub only: Option<&'static str>,
     /// One line, used by the generated shell's documentation.
     pub summary: &'static str,
 }
 
 /// The whole allowlist.
 ///
-/// Deliberately five. Each is either a fact about the host or an action the
-/// user completes themselves.
+/// Each is a fact about the host, an action the user completes themselves, or
+/// something shown to the user that they can dismiss. The last group is what
+/// a page should not have to draw for itself, because a WebView's own
+/// `alert` and a notification drawn in HTML are not the platform's: they are
+/// on without being asked for, and need no key and no account.
 pub fn commands() -> &'static [NativeCommand] {
     &[
         NativeCommand {
             name: "platform",
             capability: "platform",
             kind: Capability::Inspect,
+            only: None,
             summary: "Which operating system the package is running on.",
         },
         NativeCommand {
             name: "app_version",
             capability: "app-version",
             kind: Capability::Inspect,
+            only: None,
             summary: "The installed application's version.",
         },
         NativeCommand {
             name: "app_data_dir",
             capability: "app-data-dir",
             kind: Capability::Inspect,
+            only: None,
             summary: "Where this installation keeps its data, for showing the user.",
         },
         NativeCommand {
             name: "open_external",
             capability: "open-external",
             kind: Capability::Handoff,
+            only: None,
             summary: "Open an http, https or mailto URL in the user's own browser or mail client.",
         },
         NativeCommand {
             name: "choose_file",
             capability: "choose-file",
             kind: Capability::Handoff,
+            only: None,
             summary: "Open the platform file picker and return what the user chose.",
         },
+        NativeCommand {
+            name: "alert",
+            capability: "alert",
+            kind: Capability::Present,
+            only: None,
+            summary: "Show a message in the operating system's own dialog.",
+        },
+        NativeCommand {
+            name: "confirm",
+            capability: "confirm",
+            kind: Capability::Present,
+            only: None,
+            summary: "Ask OK or Cancel in the operating system's own dialog.",
+        },
+        NativeCommand {
+            name: "notification_permission",
+            capability: "notification-permission",
+            kind: Capability::Present,
+            only: None,
+            summary: "Whether notifications are allowed, asking the user when told to.",
+        },
+        NativeCommand {
+            name: "notify",
+            capability: "notify",
+            kind: Capability::Present,
+            only: None,
+            summary: "Post a notification, asking for permission the first time.",
+        },
+        NativeCommand {
+            name: "haptic",
+            capability: "haptic",
+            kind: Capability::Present,
+            only: Some("android"),
+            summary: "A short vibration that answers a touch.",
+        },
     ]
+}
+
+/// The commands a package on `platform` offers.
+///
+/// `platform` is [`crate::Platform::name`]. A name that is no platform gets
+/// the commands every platform has.
+pub fn commands_for(platform: &str) -> Vec<&'static NativeCommand> {
+    commands()
+        .iter()
+        .filter(|command| command.only.is_none_or(|only| only == platform))
+        .collect()
 }
 
 /// Whether the shell should route `name` at all.
@@ -97,6 +159,48 @@ pub fn is_allowed(name: &str) -> bool {
 /// The capability strings, for the bridge script's `window.rahtiNative.has(...)`.
 pub fn capability_names() -> Vec<&'static str> {
     commands().iter().map(|c| c.capability).collect()
+}
+
+/// The longest message a dialog is asked to show, in characters.
+pub const DIALOG_TEXT_MAX: usize = 2000;
+/// The longest title of a dialog or a notification.
+pub const TITLE_TEXT_MAX: usize = 80;
+/// The longest body of a notification.
+pub const NOTIFICATION_TEXT_MAX: usize = 300;
+
+/// A dialog's message as it will be shown.
+///
+/// The page supplies it, so it is held to what a dialog is for: text of a
+/// readable length. Control characters go, apart from the line break, and
+/// what is past [`DIALOG_TEXT_MAX`] is cut with an ellipsis. A compromised
+/// page can still write a misleading sentence here, which is why nothing in
+/// the allowlist acts on what a dialog said: the answer is a boolean.
+pub fn dialog_text(text: &str) -> String {
+    presentable(text, DIALOG_TEXT_MAX, true)
+}
+
+/// A title: one line, at most [`TITLE_TEXT_MAX`] characters.
+pub fn title_text(text: &str) -> String {
+    presentable(text, TITLE_TEXT_MAX, false)
+}
+
+/// A notification's body: at most [`NOTIFICATION_TEXT_MAX`] characters.
+pub fn notification_text(text: &str) -> String {
+    presentable(text, NOTIFICATION_TEXT_MAX, true)
+}
+
+fn presentable(text: &str, max: usize, lines: bool) -> String {
+    let mut clean: String = text
+        .trim()
+        .chars()
+        .map(|c| if c == '\n' && !lines { ' ' } else { c })
+        .filter(|c| !c.is_control() || *c == '\n')
+        .collect();
+    if clean.chars().count() > max {
+        clean = clean.chars().take(max.saturating_sub(1)).collect();
+        clean.push('…');
+    }
+    clean
 }
 
 /// Whether a URL may be handed to the operating system.

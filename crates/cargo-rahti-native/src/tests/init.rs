@@ -831,3 +831,76 @@ fn the_generated_readme_says_where_each_platforms_screens_go() {
         assert!(readme.contains(expected), "{expected}");
     }
 }
+
+// ------------------------------------------- what the user is shown natively
+
+#[test]
+fn every_command_on_the_allowlist_is_routed_and_permitted() {
+    // Three places, and a command missing from one of them is a command that
+    // fails at the moment a page calls it.
+    let lib = shell_file(None, "native/src/lib.rs");
+    let permissions = shell_file(None, "native/permissions/rahti-native.json");
+    let handler = &lib[lib.find("generate_handler![").unwrap()..];
+    let handler = &handler[..handler.find("])").unwrap()];
+
+    for command in rahti_native::commands() {
+        let name = command.name;
+        assert!(
+            lib.contains(&format!("fn {name}(")),
+            "`{name}` has no #[tauri::command]"
+        );
+        assert!(
+            handler.contains(name),
+            "`{name}` is not in generate_handler!"
+        );
+        assert!(
+            permissions.contains(&format!("\"{name}\"")),
+            "`{name}` is not permitted"
+        );
+    }
+}
+
+#[test]
+fn the_plugins_are_called_from_rust_and_granted_to_no_page() {
+    let manifest = shell_file(None, "native/Cargo.toml");
+    assert!(manifest.contains("tauri-plugin-notification = \"2\""));
+    // A desktop build does not compile what only a phone has.
+    let android = &manifest[manifest
+        .find("[target.'cfg(target_os = \"android\")'.dependencies]")
+        .expect("an Android-only section")..];
+    assert!(
+        android.contains("tauri-plugin-haptics = \"2\""),
+        "{manifest}"
+    );
+    assert_eq!(manifest.matches("tauri-plugin-haptics").count(), 1);
+
+    // The page reaches the plugins through the commands above and no other
+    // way: an XSS cannot call a plugin command nobody listed.
+    let capabilities = shell_file(None, "native/capabilities/default.json");
+    for plugin in [
+        "notification:",
+        "haptics:",
+        "dialog:allow-message",
+        "dialog:allow-confirm",
+    ] {
+        assert!(
+            !capabilities.contains(plugin),
+            "{plugin} is granted to pages"
+        );
+    }
+}
+
+#[test]
+fn text_a_page_supplies_is_cut_before_it_is_shown() {
+    let lib = shell_file(None, "native/src/lib.rs");
+    for call in [
+        ".message(rahti_native::dialog_text(&message))",
+        ".title(dialog_title(title))",
+        ".title(rahti_native::title_text(&title))",
+        "notification.body(rahti_native::notification_text(body))",
+    ] {
+        assert!(lib.contains(call), "{call}");
+    }
+    // A notification nobody allowed is not an error, it is `false`.
+    assert!(lib.contains("return Ok(false);"));
+}

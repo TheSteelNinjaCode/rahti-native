@@ -108,11 +108,14 @@ tauri-build = {{ version = "2", features = [] }}
 
 [dependencies]
 tauri = {{ version = "2", features = [] }}
-# The two plugins the generated commands use. `opener` hands a URL to the
-# user's own browser; `dialog` opens the platform file picker. Both are
-# official Tauri plugins, and neither can open anything the user did not
-# choose.
+# The plugins the generated commands use, all official Tauri plugins. `opener`
+# hands a URL to the user's own browser; `dialog` opens the platform file
+# picker and the operating system's message dialogs; `notification` posts a
+# notification and asks for the permission to. They are called from the
+# commands in `src/lib.rs`, in Rust: `capabilities/default.json` grants a page
+# none of their own commands.
 tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 # The application's `public/`, compiled into the binary. Android's package
 # resources are zip entries and Tauri reports their directory as the URI
@@ -132,6 +135,11 @@ include_dir = "0.7"
 
 serde = {{ version = "1", features = ["derive"] }}
 tokio = {{ version = "1", features = ["rt-multi-thread"] }}
+
+# A phone vibrates; a desktop has nothing to. Android only, so a Windows build
+# does not compile it.
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-haptics = "2"
 "#,
         version = config.version,
         app_dep = app_dep,
@@ -578,15 +586,25 @@ pub fn run() {{
     rahti_native::harden_release();
     rahti_native::install_csp(CONTENT_SECURITY_POLICY);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_haptics::init());
+
+    builder
         .invoke_handler(tauri::generate_handler![
             platform,
             app_version,
             app_data_dir,
             open_external,
-            choose_file
+            choose_file,
+            alert,
+            confirm,
+            notification_permission,
+            notify,
+            haptic
         ])
         .setup(|app| {{
             #[cfg(target_os = "android")]
@@ -899,6 +917,138 @@ async fn choose_file(app: tauri::AppHandle, extensions: Option<Vec<String>>) -> 
     }}
     dialog.blocking_pick_file().map(|path| path.to_string())
 }}
+
+// What follows shows the user something the operating system's own way. The
+// text is the page's, so it is cut to a readable length before it is shown,
+// and nothing acts on what a dialog said: the page learns one boolean.
+
+/// A dialog's title: the one the page gave, or the application's name.
+fn dialog_title(title: Option<String>) -> String {{
+    match title.as_deref().map(rahti_native::title_text) {{
+        Some(title) if !title.is_empty() => title,
+        _ => WINDOW_TITLE.to_string(),
+    }}
+}}
+
+/// Show a message in the operating system's own dialog, and return when it
+/// is dismissed.
+#[tauri::command]
+async fn alert(app: tauri::AppHandle, message: String, title: Option<String>) {{
+    use tauri_plugin_dialog::DialogExt;
+
+    app.dialog()
+        .message(rahti_native::dialog_text(&message))
+        .title(dialog_title(title))
+        .blocking_show();
+}}
+
+/// Ask OK or Cancel in the operating system's own dialog. `true` is OK.
+#[tauri::command]
+async fn confirm(app: tauri::AppHandle, message: String, title: Option<String>) -> bool {{
+    use tauri_plugin_dialog::{{DialogExt, MessageDialogButtons}};
+
+    app.dialog()
+        .message(rahti_native::dialog_text(&message))
+        .title(dialog_title(title))
+        .buttons(MessageDialogButtons::OkCancel)
+        .blocking_show()
+}}
+
+/// `granted`, `denied`, or `prompt` when the user has not been asked.
+fn permission_name(state: tauri::plugin::PermissionState) -> &'static str {{
+    match state {{
+        tauri::plugin::PermissionState::Granted => "granted",
+        tauri::plugin::PermissionState::Denied => "denied",
+        _ => "prompt",
+    }}
+}}
+
+/// The notification permission, asking the user first when `request` is set
+/// and they have not answered yet.
+fn notification_state(
+    app: &tauri::AppHandle,
+    request: bool,
+) -> Result<tauri::plugin::PermissionState, String> {{
+    use tauri_plugin_notification::NotificationExt;
+
+    let state = app.notification().permission_state().map_err(describe)?;
+    let undecided = !matches!(
+        state,
+        tauri::plugin::PermissionState::Granted | tauri::plugin::PermissionState::Denied
+    );
+    if request && undecided {{
+        return app.notification().request_permission().map_err(describe);
+    }}
+    Ok(state)
+}}
+
+/// Whether this application may post notifications: `granted`, `denied` or
+/// `prompt`.
+///
+/// With `request: true` the operating system asks the user, once. It is the
+/// page's to decide when: after somebody turns reminders on, not at launch.
+#[tauri::command]
+async fn notification_permission(
+    app: tauri::AppHandle,
+    request: Option<bool>,
+) -> Result<&'static str, String> {{
+    notification_state(&app, request.unwrap_or(false)).map(permission_name)
+}}
+
+/// Post a notification. `false` when the user has not allowed them.
+///
+/// Asks for the permission the first time, so one call is the whole of it. It
+/// is posted by this device while the application runs: a message from a
+/// server to a closed application is push, which is a different thing.
+#[tauri::command]
+async fn notify(app: tauri::AppHandle, title: String, body: Option<String>) -> Result<bool, String> {{
+    use tauri_plugin_notification::NotificationExt;
+
+    let state = notification_state(&app, true)?;
+    if state != tauri::plugin::PermissionState::Granted {{
+        return Ok(false);
+    }}
+
+    let mut notification = app
+        .notification()
+        .builder()
+        .title(rahti_native::title_text(&title));
+    if let Some(body) = &body {{
+        notification = notification.body(rahti_native::notification_text(body));
+    }}
+    notification.show().map_err(describe)?;
+    Ok(true)
+}}
+
+/// A short vibration that answers a touch: `light`, `medium` (the default),
+/// `heavy`, `success`, `warning`, `error` or `selection`.
+///
+/// Android only. The bridge does not offer it anywhere else.
+#[tauri::command]
+fn haptic(app: tauri::AppHandle, kind: Option<String>) -> Result<(), String> {{
+    #[cfg(target_os = "android")]
+    {{
+        use tauri_plugin_haptics::{{HapticsExt, ImpactFeedbackStyle, NotificationFeedbackType}};
+
+        let haptics = app.haptics();
+        match kind.as_deref().unwrap_or("medium") {{
+            "light" => haptics.impact_feedback(ImpactFeedbackStyle::Light),
+            "medium" => haptics.impact_feedback(ImpactFeedbackStyle::Medium),
+            "heavy" => haptics.impact_feedback(ImpactFeedbackStyle::Heavy),
+            "success" => haptics.notification_feedback(NotificationFeedbackType::Success),
+            "warning" => haptics.notification_feedback(NotificationFeedbackType::Warning),
+            "error" => haptics.notification_feedback(NotificationFeedbackType::Error),
+            "selection" => haptics.selection_feedback(),
+            other => return Err(format!("`{{other}}` is not a kind of haptic")),
+        }}
+        .map_err(describe)
+    }}
+    #[cfg(not(target_os = "android"))]
+    {{
+        let _ = (app, kind);
+        Err("this device has no haptics".to_string())
+    }}
+}}
 "#,
         identifier = json(&config.identifier),
         title = json(&config.window.title),
@@ -1141,7 +1291,7 @@ cargo rahti native init --force
 | --- | --- |
 | `tauri.conf.json` | The identifier, the version, the bundle targets, the icons. |
 | `capabilities/default.json` | What the application's pages may ask the operating system for. |
-| `src/lib.rs` | The shell: paths, server, window, and the five native commands. |
+| `src/lib.rs` | The shell: paths, server, window, and the native commands. |
 | `src/main.rs` | The desktop binary. Android calls the library instead. |
 | `icons/` | **The Rahti mark until you replace it.** Do that before you ship anything. |
 | `dist/` | The page Tauri bundles. With `android.remote` set it is what an Android launch starts on: it goes to the hosted application once that answers, and is the "can't connect" screen until then. Otherwise it is never shown. |
@@ -1249,6 +1399,42 @@ Rules for whoever adds a screen, person or agent:
 when a package would open on a page that is not there. A target with no entry
 opens on `/`. With `android.remote`, the Android package opens the hosted
 address at `start.android`.
+
+## What a page can ask for
+
+`window.rahtiNative` exists only inside a package, so every use is a
+capability check with a web fallback. `has` takes the hyphenated name,
+`invoke` the one with underscores.
+
+| `invoke(...)` | Payload | Returns | In a browser |
+| --- | --- | --- | --- |
+| `platform` | | `"windows"` or `"android"` | |
+| `app_version` | | the installed version | |
+| `app_data_dir` | | where this installation keeps its data | |
+| `open_external` | `{{ url }}` | | `window.open(url)` |
+| `choose_file` | `{{ extensions? }}` | the path the user chose | `<input type="file">` |
+| `alert` | `{{ message, title? }}` | | `window.alert(message)` |
+| `confirm` | `{{ message, title? }}` | `true` for OK | `window.confirm(message)` |
+| `notification_permission` | `{{ request? }}` | `"granted"`, `"denied"`, `"prompt"` | `Notification.permission` |
+| `notify` | `{{ title, body? }}` | `true` when posted | `new Notification(title, {{ body }})` |
+| `haptic` (Android) | `{{ kind? }}` | | `navigator.vibrate(10)` |
+
+```javascript
+const native = window.rahtiNative;
+const sure = native && native.has("confirm")
+  ? await native.invoke("confirm", {{ message: "Delete this order?" }})
+  : window.confirm("Delete this order?");
+```
+
+Dialogs and notifications are the operating system's own and need no setup:
+no key, no account, nothing to install. `notify` asks for the permission the
+first time it is called, so call it when there is something to say. It is
+posted by the device while the application runs; a message from a server to a
+closed application is push, which is not part of this.
+
+Copying to the clipboard, online state and file uploads have no command,
+because `navigator.clipboard`, `navigator.onLine` and `<input type="file">`
+are a web page's already.
 
 ## Adding a native capability
 

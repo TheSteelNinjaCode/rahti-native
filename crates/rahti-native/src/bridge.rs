@@ -51,16 +51,12 @@ pub const BRIDGE_PATH: &str = "/__rahti/native.js";
 /// `platform` is the value `window.rahtiNative.platform` reports; the generated shell
 /// passes [`crate::Platform::current`].
 pub fn bridge_script(platform: &str, version: &str) -> String {
-    let commands: Vec<&str> = crate::capabilities::commands()
-        .iter()
-        .map(|c| c.name)
-        .collect();
-    script(
-        platform,
-        version,
-        &commands,
-        &crate::capabilities::capability_names(),
-    )
+    // Only what this platform has: `has("haptic")` is `false` on a desktop,
+    // and the page takes its fallback.
+    let offered = crate::capabilities::commands_for(platform);
+    let commands: Vec<&str> = offered.iter().map(|c| c.name).collect();
+    let capabilities: Vec<&str> = offered.iter().map(|c| c.capability).collect();
+    script(platform, version, &commands, &capabilities)
 }
 
 /// The script for a page that is not the package's own: the hosted

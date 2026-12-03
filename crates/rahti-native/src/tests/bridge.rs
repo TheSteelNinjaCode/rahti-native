@@ -9,7 +9,7 @@ fn script() -> String {
 #[test]
 fn the_script_carries_the_allowlist_it_will_enforce() {
     let js = script();
-    for command in crate::capabilities::commands() {
+    for command in crate::capabilities::commands_for("windows") {
         assert!(
             js.contains(&format!("\"{}\"", command.name)),
             "`{}` is missing from the bridge",
@@ -166,4 +166,16 @@ async fn the_route_serves_it_as_javascript_and_never_from_a_cache() {
     let js = String::from_utf8_lossy(&body);
     assert!(js.contains("platform: \"android\""));
     assert!(js.contains("version: \"0.4.0\""));
+}
+
+#[test]
+fn the_bridge_offers_a_platform_only_what_it_has() {
+    let desktop = bridge_script("windows", "1.2.3");
+    assert!(desktop.contains("\"notify\""), "{desktop}");
+    assert!(desktop.contains("\"confirm\""));
+    // `has("haptic")` is false on a desktop, so the page takes its fallback.
+    assert!(!desktop.contains("\"haptic\""), "{desktop}");
+
+    let phone = bridge_script("android", "1.2.3");
+    assert!(phone.contains("\"haptic\""), "{phone}");
 }

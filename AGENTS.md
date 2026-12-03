@@ -68,6 +68,14 @@ Tests live in `src/tests/`, one file per module.
    A page calls `window.rahtiNative.has("<capability>")` (hyphens) and
    `window.rahtiNative.invoke("<command>")` (underscores); `pp.native` is
    attached too but a reactive block cannot see it, so nothing documents it.
+   What the user is shown the operating system's way — `alert`, `confirm`,
+   `notify`, `notification_permission`, `haptic` — is on the list by default
+   and needs no key. Their text is the page's, so it is cut by
+   `rahti_native::dialog_text` and its siblings and nothing acts on it; the
+   plugins behind them are called from the shell's Rust and granted to no
+   page. A command one platform lacks sets `only`, and the bridge does not
+   offer it elsewhere. What a web page already does in a WebView (clipboard,
+   online state, a file input) gets no command.
 8. `native/` in a user's project is **theirs**. `init` records a hash per
    generated file, regenerates one whose hash still matches, and leaves an
    edited one alone and reports it. `--force` is the only way to take one back,

@@ -81,7 +81,10 @@ const DEV_ENV: &str = "RAHTI_DEV";
 mod tests;
 
 pub use bridge::{BRIDGE_PATH, bridge_route, bridge_script, hosted_bridge_script};
-pub use capabilities::{Capability, NativeCommand, commands, is_allowed, is_external_url};
+pub use capabilities::{
+    Capability, DIALOG_TEXT_MAX, NOTIFICATION_TEXT_MAX, NativeCommand, TITLE_TEXT_MAX, commands,
+    commands_for, dialog_text, is_allowed, is_external_url, notification_text, title_text,
+};
 pub use config::{
     AndroidConfig, AuthConfig, BundleConfig, DatabaseConfig, DatabaseMode, DevelopmentConfig,
     MIN_ANDROID_SDK, NativeConfig, SCHEMA_VERSION, SecurityConfig, SplashConfig, StartConfig,
