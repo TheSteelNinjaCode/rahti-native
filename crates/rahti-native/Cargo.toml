@@ -26,7 +26,7 @@ tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"]
 # or read by another user decrypts to nothing. Windows-only: no other target
 # pays for it.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",
 ] }

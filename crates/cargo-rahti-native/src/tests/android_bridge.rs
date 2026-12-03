@@ -204,6 +204,33 @@ fn a_gradle_file_it_does_not_recognise_is_refused_rather_than_guessed_at() {
 }
 
 #[test]
+fn a_newer_library_version_replaces_the_one_an_older_release_wrote() {
+    let older = APP_GRADLE.replace(
+        "dependencies {\n",
+        "dependencies {\n    implementation(\"com.google.firebase:firebase-messaging:24.1.0\")\n",
+    );
+    let patched = push::with_messaging(&older, true).unwrap();
+    assert_eq!(
+        patched.matches("firebase-messaging:").count(),
+        1,
+        "{patched}"
+    );
+    assert!(!patched.contains("24.1.0"), "{patched}");
+    assert_eq!(push::with_messaging(&patched, false).unwrap(), APP_GRADLE);
+
+    let older = ROOT_GRADLE.replace(
+        "        classpath(\"com.android",
+        "        classpath(\"com.google.gms:google-services:4.4.2\")\n        classpath(\"com.android",
+    );
+    let patched = push::with_classpath(&older, true).unwrap();
+    assert_eq!(patched.matches("google-services:").count(), 1, "{patched}");
+    assert!(!patched.contains("4.4.2"), "{patched}");
+    // The Android Gradle plugin's own line, a Maven coordinate too, stays.
+    assert!(patched.contains("com.android.tools.build:gradle:9.5.2"));
+    assert_eq!(push::with_classpath(&older, false).unwrap(), ROOT_GRADLE);
+}
+
+#[test]
 fn line_endings_survive_the_patch() {
     let crlf = APP_GRADLE.replace('\n', "\r\n");
     let patched = push::with_messaging(&crlf, true).unwrap();

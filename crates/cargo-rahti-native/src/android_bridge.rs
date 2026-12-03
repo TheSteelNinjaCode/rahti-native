@@ -289,9 +289,9 @@ pub(crate) mod push {
     use super::GOOGLE_SERVICES;
     use crate::launch_screen::write_if_changed;
 
-    const CLASSPATH: &str = "        classpath(\"com.google.gms:google-services:4.4.2\")\n";
+    const CLASSPATH: &str = "        classpath(\"com.google.gms:google-services:4.6.0\")\n";
     const PLUGIN: &str = "    id(\"com.google.gms.google-services\")\n";
-    const LIBRARY: &str = "    implementation(\"com.google.firebase:firebase-messaging:24.1.0\")\n";
+    const LIBRARY: &str = "    implementation(\"com.google.firebase:firebase-messaging:26.0.2\")\n";
 
     const CLASSPATH_ANCHOR: &str = "        classpath(\"com.android.tools.build:gradle:";
     const PLUGIN_ANCHOR: &str = "    id(\"com.android.application\")\n";
@@ -399,26 +399,45 @@ pub(crate) mod push {
         enabled: bool,
     ) -> Option<String> {
         let crlf = source.contains("\r\n");
-        let text = source.replace("\r\n", "\n");
 
-        let text = if text.contains(line) == enabled {
-            text
-        } else if !enabled {
-            text.replace(line, "")
-        } else {
+        // Taken out whatever version it names, so a project patched by an
+        // older release of this tool is left with one line and not two.
+        let name = versionless(line);
+        let mut text: String = source
+            .replace("\r\n", "\n")
+            .split_inclusive('\n')
+            .filter(|existing| !existing.contains(name))
+            .collect();
+
+        if enabled {
             let at = text.find(anchor)?;
             let at = match place {
                 Place::After => at + anchor.len(),
                 Place::BeforeLine => at,
             };
-            format!("{}{line}{}", &text[..at], &text[at..])
-        };
+            text.insert_str(at, line);
+        }
 
         Some(if crlf {
             text.replace('\n', "\r\n")
         } else {
             text
         })
+    }
+
+    /// A line up to the version it ends in, `group:artifact:` for a Maven
+    /// coordinate, and all of a line that names no version.
+    fn versionless(line: &str) -> &str {
+        let line = line.trim();
+        match line.rfind(':') {
+            Some(colon)
+                if line[colon + 1..].starts_with(|c: char| c.is_ascii_digit())
+                    && line.matches(':').count() == 2 =>
+            {
+                &line[..=colon]
+            }
+            _ => line,
+        }
     }
 }
 
