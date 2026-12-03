@@ -162,6 +162,71 @@ fn the_android_package_can_open_the_hosted_application() {
 }
 
 #[test]
+fn each_package_opens_on_its_own_page() {
+    let mut config = valid();
+    // Nothing asked for: the home page, and no section in the file.
+    assert_eq!(config.start_path("windows"), "/");
+    assert_eq!(config.start_path("android"), "/");
+    assert!(!config.to_json().contains("\"start\""));
+
+    config.start.set("windows", "/desktop");
+    config.start.set("android", "/android");
+    assert!(config.validate().is_ok());
+    assert_eq!(config.start_path("windows"), "/desktop");
+    assert_eq!(config.start_path("android"), "/android");
+
+    let again = NativeConfig::parse(&config.to_json()).unwrap();
+    assert_eq!(config, again);
+}
+
+#[test]
+fn a_hosted_application_opens_on_the_android_page_too() {
+    let mut config = valid();
+    assert_eq!(config.android_remote_url(), None);
+
+    config.android.remote = Some("https://app.example.com".to_string());
+    assert_eq!(
+        config.android_remote_url().as_deref(),
+        Some("https://app.example.com")
+    );
+
+    config.start.set("android", "/android");
+    for remote in ["https://app.example.com", "https://app.example.com/"] {
+        config.android.remote = Some(remote.to_string());
+        assert_eq!(
+            config.android_remote_url().as_deref(),
+            Some("https://app.example.com/android")
+        );
+    }
+    config.android.remote = Some("https://app.example.com/drive".to_string());
+    assert_eq!(
+        config.android_remote_url().as_deref(),
+        Some("https://app.example.com/drive/android")
+    );
+}
+
+#[test]
+fn a_start_that_is_not_a_plain_path_is_refused() {
+    // It is written into the URL the shell opens and into the start page.
+    for bad in [
+        "android",
+        "//evil.example.com",
+        "https://evil.example.com",
+        "/android?x=1",
+        "/android#x",
+        "/an droid",
+        "/android/../admin",
+        "/\"><script>",
+        "",
+    ] {
+        let mut config = valid();
+        config.start.set("android", bad);
+        let error = config.validate().expect_err(bad);
+        assert!(error.to_string().contains("start.android"), "{error}");
+    }
+}
+
+#[test]
 fn a_hosted_address_that_is_not_plain_https_is_refused() {
     // Cleartext is a session anybody on the network can read, and the value
     // is written into a page and a policy.

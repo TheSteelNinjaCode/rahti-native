@@ -77,9 +77,19 @@ pub struct LaunchToken;
 impl LaunchToken {
     /// The one URL that will be let in without a cookie.
     pub fn launch_url(base: &str) -> String {
+        Self::launch_url_at(base, "/")
+    }
+
+    /// The same, opening on `path` rather than on the home page.
+    ///
+    /// `path` is `start.<target>` from `rahti.native.json`. The gate redirects
+    /// to the URL it was given without the token, so the window lands on
+    /// `path` itself.
+    pub fn launch_url_at(base: &str, path: &str) -> String {
         format!(
-            "{}/?{LAUNCH_PARAM}={}",
+            "{}/{}?{LAUNCH_PARAM}={}",
             base.trim_end_matches('/'),
+            path.trim_start_matches('/'),
             launch_token()
         )
     }

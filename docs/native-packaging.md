@@ -232,6 +232,81 @@ and not stored.
 Editing this file and re-running `init` is how the shell learns a new window
 size, version or target.
 
+## One application, three route trees
+
+A phone and a desktop are different products of the same application. The
+phone is the few things somebody does standing up; the desktop is the detailed
+version, with room for it; the website is the website. One page tree that
+reshapes itself for all three ends up serving none of them well, so each
+package opens on a tree of its own:
+
+| Tree | URL | For | Build it as |
+| --- | --- | --- | --- |
+| `src/app/` (everything else) | `/…` | Browsers | The website, responsive if it should work in a phone's browser. |
+| `src/app/android/` | `/android/…` | The Android package | One job per screen, bottom navigation, sheets rather than dialogs, large touch targets, the system Back button, pull to refresh on lists. |
+| `src/app/desktop/` | `/desktop/…` | The Windows package | Dense tables, several panes, a sidebar or menu bar, context menus, keyboard shortcuts. |
+
+One command writes both trees, each with a first page and a root layout that
+loads the same stylesheet and runtime entry as `src/app/layout.rs`:
+
+```text
+cargo rahti generate native-routes
+cargo rahti native init
+```
+
+The second line is what points each package at its tree, by recording it as
+`start` in `rahti.native.json`:
+
+```json
+"start": { "windows": "/desktop", "android": "/android" }
+```
+
+You do not usually write it. `init` sets an entry when its tree has a page and
+the entry is not there. A target with no entry opens on
+`/`, and `"android": "/"` says so on purpose and is left alone. `doctor`
+reports where each package opens, and warns when that page is not there: the
+package would build, install and open on a 404.
+
+Each tree has its own root layout, so the website's header is not wrapped
+around a phone screen:
+
+```rust
+// src/app/android/layout.rs
+pub const ROOT_LAYOUT: bool = true;
+
+pub fn layout(children: Html) -> Html {
+    html! {
+        <!DOCTYPE html>
+        <html lang="en">
+            <head>
+                // the same stylesheet and runtime entry as src/app/layout.rs
+            </head>
+            <body><slot /></body>
+        </html>
+    }
+}
+```
+
+The rules, for whoever adds a screen:
+
+- **A screen for one platform goes in that platform's tree and nowhere else.**
+  "Add orders to the Android app" is `src/app/android/orders/page.rs`, and
+  cannot break the website or the desktop package.
+- **Logic is written once.** RPCs, queries and validation live in a private
+  `_lib` folder or a module the trees import. A tree holds pages and layouts,
+  not rules.
+- **Links stay inside the tree.** A page under `/android` links to
+  `/android/…`.
+- **A tree is not a permission.** The same router answers all three, so
+  `/android` answers a browser too. What somebody may see is decided by the
+  session, as everywhere else.
+
+It is a path, and not something the server works out from the request,
+because a path is true everywhere: with `android.remote` the pages come from
+your deployment, which cannot trust a header saying what is asking. There the
+Android package opens the hosted address at `start.android`:
+`https://app.example.com/android`.
+
 ## `native/` is yours
 
 `init` writes a Tauri shell and then stays out of it. It records a hash of each
@@ -508,6 +583,9 @@ web fallback. Links to other sites still open in the phone's browser, downloads
 are still saved, and pull to refresh still works where a page asks for it.
 
 Windows is unaffected and keeps running the application inside the package.
+
+With `start.android` set, the address opened is `remote` followed by it, so the
+hosted application shows the phone its own tree as the embedded one would.
 
 ## The session key
 

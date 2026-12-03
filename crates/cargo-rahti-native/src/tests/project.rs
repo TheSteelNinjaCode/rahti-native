@@ -157,3 +157,63 @@ fn shared_startup_is_detected_by_the_function_the_shell_calls() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A project root with the given files under `src/app`.
+fn routes(name: &str, pages: &[&str]) -> (Project, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!(
+        "cargo-rahti-native-routes-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    for page in pages {
+        let dir = root.join("src/app").join(page);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("page.rs"), "").unwrap();
+    }
+    let project = Project {
+        root: root.clone(),
+        package: "my-app".to_string(),
+        lib: "my_app".to_string(),
+        version: "0.1.0".to_string(),
+    };
+    (project, root)
+}
+
+#[test]
+fn a_page_is_found_where_the_routing_convention_puts_it() {
+    let (project, root) = routes(
+        "found",
+        &["", "android", "(native)/desktop/orders", "shop/[id]"],
+    );
+
+    assert!(project.has_page("/"));
+    assert!(project.has_page("/android"));
+    // A route group adds no segment.
+    assert!(project.has_page("/desktop/orders"));
+    // A dynamic segment answers anything, so nothing is claimed missing.
+    assert!(project.has_page("/shop/42"));
+
+    // A folder with no page of its own is not a page.
+    assert!(!project.has_page("/desktop"));
+    assert!(!project.has_page("/android/orders"));
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_project_with_no_routes_has_no_page() {
+    let (project, root) = routes("none", &[]);
+    assert!(!project.has_page("/"));
+    assert!(!project.has_page("/android"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn each_target_has_a_conventional_tree() {
+    for target in rahti_native::TARGETS {
+        assert!(start_tree(target).is_some(), "{target}");
+    }
+    assert_eq!(start_tree("windows"), Some("/desktop"));
+    assert_eq!(start_tree("android"), Some("/android"));
+    assert_eq!(start_tree("ios"), None);
+}

@@ -15,6 +15,18 @@ pub const MARKER: &str = "rahti.config.json";
 /// The native configuration, beside it.
 pub const NATIVE_CONFIG: &str = "rahti.native.json";
 
+/// The route tree each target's package opens on, when the project has one:
+/// `src/app/desktop/` for Windows, `src/app/android/` for Android.
+pub const START_TREES: &[(&str, &str)] = &[("windows", "/desktop"), ("android", "/android")];
+
+/// The conventional start path for `target`.
+pub fn start_tree(target: &str) -> Option<&'static str> {
+    START_TREES
+        .iter()
+        .find(|(name, _)| *name == target)
+        .map(|(_, path)| *path)
+}
+
 /// A Rahti project on disk.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -103,6 +115,17 @@ impl Project {
             .is_ok_and(|source| source.contains("pub async fn initialize_application"))
     }
 
+    /// Whether `src/app` has a page that answers `path`.
+    ///
+    /// Follows the routing convention as far as a directory listing can: a
+    /// `(group)` folder adds no segment, and a `[dynamic]` folder answers any
+    /// segment, so a path that reaches one is taken to be there. It is for
+    /// noticing a package that would open on a 404, not for routing.
+    pub fn has_page(&self, path: &str) -> bool {
+        let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        page_under(&self.root.join("src/app"), &segments)
+    }
+
     /// The project's `AUTH_COOKIE_NAME`, if it has one.
     ///
     /// Read from `.env` at `init` time and recorded in `rahti.native.json` so
@@ -134,6 +157,31 @@ impl Project {
         }
         None
     }
+}
+
+fn page_under(dir: &Path, segments: &[&str]) -> bool {
+    if segments.is_empty() && dir.join("page.rs").is_file() {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let child = entry.path();
+        if !child.is_dir() {
+            return false;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('(') {
+            return page_under(&child, segments);
+        }
+        match segments.split_first() {
+            Some(_) if name.starts_with('[') => true,
+            Some((first, rest)) if name == *first => page_under(&child, rest),
+            _ => false,
+        }
+    })
 }
 
 /// One `key = "value"` from one `[table]` of a manifest.

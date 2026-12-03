@@ -101,6 +101,23 @@ pub fn json() -> String {
         }}
       }}
     }},
+    "start": {{
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The page each package opens on. A phone and a desktop are different products of one application, so each gets a route tree of its own under `src/app/` with its own root layout, and the website keeps `/`. A target with no entry opens on `/`. `init` fills an entry in when its tree exists.",
+      "properties": {{
+        "windows": {{
+          "type": "string",
+          "pattern": "^/([A-Za-z0-9._~-]+/?)*$",
+          "description": "Where the Windows package opens: `/desktop`, for `src/app/desktop/`."
+        }},
+        "android": {{
+          "type": "string",
+          "pattern": "^/([A-Za-z0-9._~-]+/?)*$",
+          "description": "Where the Android package opens: `/android`, for `src/app/android/`. With `android.remote`, the hosted address is opened at this path."
+        }}
+      }}
+    }},
     "local": {{
       "type": "string",
       "description": "Depend on a Rahti checkout by path rather than by version. For working on the framework itself; the same idea as `cargo rahti new --local`. Relative to the project root, or absolute."

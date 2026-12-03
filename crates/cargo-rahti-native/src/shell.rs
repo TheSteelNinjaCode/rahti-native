@@ -552,9 +552,17 @@ const DATABASE_MODE: DatabaseMode = DatabaseMode::{database_mode};
 /// on the machine. From `security.loopbackToken` in rahti.native.json.
 const LOOPBACK_TOKEN: bool = {loopback_token};
 
+/// The page this package opens on. From `start` in rahti.native.json: the
+/// Android package and the desktop one each have a route tree of their own
+/// under the application's `src/app/`, and `/` is the website's.
+#[cfg(target_os = "android")]
+const START_PATH: &str = {start_android};
+#[cfg(not(target_os = "android"))]
+const START_PATH: &str = {start_windows};
+
 /// Where the application is hosted, for an Android package that opens it
 /// rather than running the application inside itself. From `android.remote`
-/// in rahti.native.json.
+/// in rahti.native.json, at `start.android`.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 const ANDROID_REMOTE: Option<&str> = {remote};
 
@@ -684,8 +692,8 @@ fn start(app: &tauri::AppHandle) -> Result<RunningServer, String> {{
 fn open_window(app: &tauri::AppHandle, base_url: &str) -> tauri::Result<()> {{
     // The launch URL carries this launch's token once. The gate turns it into
     // a cookie and redirects to the clean URL, so it is not left in the
-    // address bar or in a `Referer`.
-    let url = LaunchToken::launch_url(base_url);
+    // address bar or in a `Referer`, and the window lands on `START_PATH`.
+    let url = LaunchToken::launch_url_at(base_url, START_PATH);
     let url: tauri::Url = url.parse().expect("a loopback URL");
     let handle = app.clone();
 
@@ -904,8 +912,10 @@ async fn choose_file(app: tauri::AppHandle, extensions: Option<Vec<String>>) -> 
             rahti_native::DatabaseMode::Remote => "Remote",
         },
         loopback_token = config.security.loopback_token,
-        remote = match &config.android.remote {
-            Some(remote) => format!("Some({})", json(remote)),
+        start_android = json(config.start_path("android")),
+        start_windows = json(config.start_path("windows")),
+        remote = match config.android_remote_url() {
+            Some(remote) => format!("Some({})", json(&remote)),
             None => "None".to_string(),
         },
         app_lib = project.lib,
@@ -940,10 +950,8 @@ fn main() {
 fn dist_index(config: &NativeConfig) -> String {
     // Validated to plain URL characters, and escaped anyway.
     let remote = config
-        .android
-        .remote
-        .as_deref()
-        .unwrap_or("")
+        .android_remote_url()
+        .unwrap_or_default()
         .replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;");
@@ -1205,6 +1213,42 @@ build prints and installs from.
 `.rahti/build.json` describes the current or last build from the moment it
 starts: `state`, `phase`, how long each phase took, the packages, the warnings,
 and the error if it failed. `.rahti/build.log` has its whole output.
+
+## One application, three route trees
+
+A phone and a desktop are different products of the same application, so each
+package opens on a route tree of its own. `start` in `rahti.native.json` says
+where:
+
+```json
+"start": {{ "windows": "/desktop", "android": "/android" }}
+```
+
+| Tree | URL | For | Build it as |
+| --- | --- | --- | --- |
+| `src/app/` (everything else) | `/…` | Browsers | The website, responsive if it should work on a phone's browser. |
+| `src/app/android/` | `/android/…` | The Android package | The few things somebody does on a phone: one job per screen, bottom navigation, sheets rather than dialogs, large touch targets, the system Back button. |
+| `src/app/desktop/` | `/desktop/…` | The Windows package | The detailed version: dense tables, several panes, a sidebar or menu bar, context menus, keyboard shortcuts. |
+
+Rules for whoever adds a screen, person or agent:
+
+- **A screen for one platform goes in that platform's tree and nowhere else.**
+  "Add orders to the Android app" is `src/app/android/orders/page.rs`.
+- **Logic is written once.** RPCs, queries and validation live in a private
+  `_lib` folder or a module both trees import. A tree holds pages and layouts,
+  not rules.
+- **Each tree has its own root layout**, declared with
+  `pub const ROOT_LAYOUT: bool = true;` in its `layout.rs`, so the website's
+  header and footer are not wrapped around a phone screen.
+- **Links stay inside the tree.** A page under `/android` links to `/android/…`.
+- **A tree is not a permission.** `/android` answers a browser too. What a user
+  may see is decided by the session, as everywhere else.
+
+`init` sets `start.<target>` by itself when `src/app/android/page.rs` or
+`src/app/desktop/page.rs` exists and the entry is not set, and `doctor` warns
+when a package would open on a page that is not there. A target with no entry
+opens on `/`. With `android.remote`, the Android package opens the hosted
+address at `start.android`.
 
 ## Adding a native capability
 

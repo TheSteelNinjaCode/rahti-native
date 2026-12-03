@@ -94,6 +94,34 @@ async fn the_launch_url_sets_the_cookie_and_redirects_to_the_clean_url() {
     assert_eq!(headers[header::LOCATION], "/");
 }
 
+#[test]
+fn the_launch_url_can_open_on_a_platforms_own_page() {
+    assert_eq!(
+        LaunchToken::launch_url_at("http://127.0.0.1:5173/", "/android"),
+        format!(
+            "http://127.0.0.1:5173/android?{LAUNCH_PARAM}={}",
+            launch_token()
+        )
+    );
+    assert_eq!(
+        LaunchToken::launch_url_at("http://127.0.0.1:5173", "/"),
+        LaunchToken::launch_url("http://127.0.0.1:5173")
+    );
+}
+
+#[tokio::test]
+async fn a_launch_on_a_platforms_page_lands_on_that_page() {
+    let (status, headers, _) = send(
+        Request::builder()
+            .uri(format!("/desktop?{LAUNCH_PARAM}={}", launch_token()))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/desktop");
+}
+
 #[tokio::test]
 async fn the_launch_url_keeps_the_querystring_it_was_given() {
     let (_, headers, _) = send(

@@ -35,6 +35,7 @@ is a rule users read.
 | `release_key.rs` | The machine's own Android release key, outside the project. |
 | `icons.rs` | `icon`. |
 | `schema.rs` | `rahti.native.schema.json`. |
+| `project.rs` | Finding the project, and whether `src/app` has a page at a path. |
 
 Tests live in `src/tests/`, one file per module.
 
@@ -143,6 +144,14 @@ Tests live in `src/tests/`, one file per module.
     `hosted_bridge_script`, which offers none. The bundled start page finds
     out whether the address answers with a request of its own, not with a
     command, and tells the launch screen `#offline` when it does not.
+
+17. A package opens on its platform's own route tree: `start.windows`
+    (`/desktop`) and `start.android` (`/android`), with `/` left to the
+    website. It is a path and never a signal the server reads, because an
+    `android.remote` deployment cannot trust one. `init` sets an entry nobody
+    set when the tree has a page, `doctor` warns when a `start` has no page,
+    and neither writes into the application's `src/`: the pages are the
+    application's, and what scaffolds them belongs to the framework.
 
 ## What lives in the framework, not here
 

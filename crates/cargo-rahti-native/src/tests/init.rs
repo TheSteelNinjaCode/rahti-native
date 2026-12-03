@@ -731,3 +731,103 @@ fn a_policy_without_a_connect_directive_gains_one() {
         "default-src 'self'; script-src 'self'; connect-src 'self' https://app.example.com:8443"
     );
 }
+
+// ------------------------------------------------- one tree per platform
+
+fn page(fixture: &Fixture, dir: &str) {
+    std::fs::create_dir_all(fixture.0.join(dir)).unwrap();
+    fixture.write(&format!("{dir}/page.rs"), "pub async fn page() {}\n");
+}
+
+#[test]
+fn a_package_opens_on_the_home_page_until_its_tree_exists() {
+    let fixture = Fixture::new();
+    page(&fixture, "src/app");
+    crate::init::run(&fixture.project(), &first_run()).unwrap();
+
+    let config = fixture.config();
+    assert_eq!(config.start_path("windows"), "/");
+    assert_eq!(config.start_path("android"), "/");
+    assert!(!fixture.read("rahti.native.json").contains("\"start\""));
+
+    let lib = fixture.read("native/src/lib.rs");
+    assert_eq!(lib.matches("const START_PATH: &str = \"/\";").count(), 2);
+    assert!(lib.contains("LaunchToken::launch_url_at(base_url, START_PATH)"));
+}
+
+#[test]
+fn a_tree_that_exists_is_where_its_package_opens() {
+    let fixture = Fixture::new();
+    crate::init::run(&fixture.project(), &first_run()).unwrap();
+
+    // Written afterwards, by a person or an agent. The next `init` wires it.
+    page(&fixture, "src/app/android");
+    page(&fixture, "src/app/(native)/desktop");
+    crate::init::run(&fixture.project(), &Init::default()).unwrap();
+
+    let config = fixture.config();
+    assert_eq!(config.start_path("android"), "/android");
+    assert_eq!(config.start_path("windows"), "/desktop");
+
+    let lib = fixture.read("native/src/lib.rs");
+    assert!(
+        lib.contains(
+            "#[cfg(target_os = \"android\")]\nconst START_PATH: &str = \"/android\";\n\
+             #[cfg(not(target_os = \"android\"))]\nconst START_PATH: &str = \"/desktop\";"
+        ),
+        "{lib}"
+    );
+}
+
+#[test]
+fn a_start_somebody_chose_is_not_replaced() {
+    let fixture = Fixture::new();
+    page(&fixture, "src/app/android");
+    crate::init::run(&fixture.project(), &first_run()).unwrap();
+
+    let mut config = fixture.config();
+    config.start.set("android", "/");
+    fixture.write("rahti.native.json", &config.to_json());
+    crate::init::run(&fixture.project(), &Init::default()).unwrap();
+
+    assert_eq!(fixture.config().start.get("android"), Some("/"));
+}
+
+#[test]
+fn a_hosted_application_is_opened_on_the_android_tree() {
+    let fixture = Fixture::new();
+    let mut config = NativeConfig::new("My App", "com.example.myapp", "0.1.0", &["android"]);
+    config.android.remote = Some("https://app.example.com".to_string());
+    config.start.set("android", "/android");
+
+    let files = crate::shell::files(&fixture.project(), &config);
+    let file = |path: &str| {
+        files
+            .iter()
+            .find(|file| file.path == path)
+            .unwrap()
+            .contents
+            .clone()
+    };
+    assert!(file("native/src/lib.rs").contains(
+        "const ANDROID_REMOTE: Option<&str> = Some(\"https://app.example.com/android\");"
+    ));
+    assert!(
+        file("native/dist/index.html").contains("data-remote=\"https://app.example.com/android\"")
+    );
+    // The origin the start page may ask is still the origin, not the path.
+    assert!(file("native/tauri.conf.json").contains("http://127.0.0.1:* https://app.example.com;"));
+}
+
+#[test]
+fn the_generated_readme_says_where_each_platforms_screens_go() {
+    let readme = shell_file(None, "native/README.md");
+    for expected in [
+        "src/app/android/",
+        "src/app/desktop/",
+        "pub const ROOT_LAYOUT: bool = true;",
+        "\"start\": { \"windows\": \"/desktop\", \"android\": \"/android\" }",
+    ] {
+        assert!(readme.contains(expected), "{expected}");
+    }
+}

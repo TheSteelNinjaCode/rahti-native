@@ -194,6 +194,11 @@ INIT:
     the shell is brought back into agreement with it. A generated file you
     have edited is left alone and reported.
 
+    Each package opens on its own route tree once the application has one:
+    src/app/android/ at /android, src/app/desktop/ at /desktop, the website
+    everywhere else. `init` records a tree that has a page as `start.<target>`
+    in rahti.native.json, unless that entry is already set.
+
     --identifier <id>  Reverse-DNS, for example com.example.myapp. Required
                        the first time. It is the Android package name, so
                        every segment must be a legal Java identifier and a
@@ -220,6 +225,8 @@ INIT:
 DOCTOR:
     Checks only what the target needs, and never installs anything. Every
     failure says what is missing, why it is needed, and the command to run.
+    Also says which page each package opens on, and warns when it is not
+    there.
 
     --target <target>  Just this one. Without it, every target the project
                        configured.

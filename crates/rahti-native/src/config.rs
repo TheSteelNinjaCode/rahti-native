@@ -79,6 +79,10 @@ pub struct NativeConfig {
     #[serde(default)]
     pub android: AndroidConfig,
 
+    /// The page each package opens on.
+    #[serde(default, skip_serializing_if = "StartConfig::is_empty")]
+    pub start: StartConfig,
+
     #[serde(default)]
     pub bundle: BundleConfig,
 
@@ -184,6 +188,56 @@ impl Default for AndroidConfig {
             min_sdk: MIN_ANDROID_SDK,
             splash: SplashConfig::default(),
             remote: None,
+        }
+    }
+}
+
+/// The page each package opens on: `{ "windows": "/desktop", "android": "/android" }`.
+///
+/// A phone and a desktop are different products of one application. The
+/// Android package is the few things somebody does standing up, the desktop
+/// one is the detailed version with room for it, and the website is the
+/// website. Each gets a route tree of its own under `src/app/` — its own root
+/// layout, its own navigation — and this is what points each package at its
+/// tree. What they share is everything that is not a page: the RPCs, the
+/// database, the session.
+///
+/// A path rather than a signal the server reads. The same router answers all
+/// three, so a page's platform is where it sits, and that holds for an
+/// `android.remote` deployment too, which cannot trust a header saying what
+/// is asking.
+///
+/// A target with no entry opens on `/`, the application's own home page.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<String>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android: Option<String>,
+}
+
+impl StartConfig {
+    fn is_empty(&self) -> bool {
+        *self == StartConfig::default()
+    }
+
+    /// The entry for `target`, if it has one.
+    pub fn get(&self, target: &str) -> Option<&str> {
+        match target {
+            "windows" => self.windows.as_deref(),
+            "android" => self.android.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Set the entry for `target`. A name that is not a target is ignored.
+    pub fn set(&mut self, target: &str, path: &str) {
+        match target {
+            "windows" => self.windows = Some(path.to_string()),
+            "android" => self.android = Some(path.to_string()),
+            _ => {}
         }
     }
 }
@@ -444,6 +498,7 @@ impl NativeConfig {
                 ..WindowConfig::default()
             },
             android: AndroidConfig::default(),
+            start: StartConfig::default(),
             bundle: BundleConfig::default(),
             database: DatabaseConfig::default(),
             auth: AuthConfig::default(),
@@ -563,6 +618,12 @@ impl NativeConfig {
             check_remote(remote).map_err(fail)?;
         }
 
+        for target in TARGETS {
+            if let Some(path) = self.start.get(target) {
+                check_start(target, path).map_err(fail)?;
+            }
+        }
+
         if let Some(cookie) = &self.auth.cookie_name {
             check_cookie_name(cookie).map_err(fail)?;
         }
@@ -646,6 +707,21 @@ impl NativeConfig {
             }
         }
         names
+    }
+
+    /// The path the `target` package opens on: `start.<target>`, or `/`.
+    pub fn start_path(&self, target: &str) -> &str {
+        self.start.get(target).unwrap_or("/")
+    }
+
+    /// The address an Android package of a hosted application opens:
+    /// `android.remote`, at `start.android`.
+    pub fn android_remote_url(&self) -> Option<String> {
+        let remote = self.android.remote.as_deref()?;
+        Some(match self.start_path("android") {
+            "/" => remote.to_string(),
+            path => format!("{}{path}", remote.trim_end_matches('/')),
+        })
     }
 
     /// Whether `target` is one this project asked for.
@@ -894,6 +970,38 @@ fn check_remote(remote: &str) -> Result<(), String> {
         .all(|c| c.is_ascii_alphanumeric() || "/._~-".contains(c))
     {
         return refuse("only a plain path may follow the host: no query, no fragment");
+    }
+    Ok(())
+}
+
+/// A plain absolute path: `/android`, `/desktop/orders`.
+///
+/// The value is written into a URL the shell opens and into the bundled start
+/// page, so it is held to the characters a route folder can be named with. No
+/// query and no fragment: a page's state belongs to the page.
+fn check_start(target: &str, path: &str) -> Result<(), String> {
+    let refuse = |why: &str| {
+        Err(format!(
+            "`start.{target}` is `{path}`, and {why}.
+               It is the page the {target} package opens on, as a path in this application:              `/{}`.",
+            if target == "windows" { "desktop" } else { target }
+        ))
+    };
+
+    if !path.starts_with('/') {
+        return refuse("it has to start with `/`");
+    }
+    if path.starts_with("//") {
+        return refuse("a path that starts with `//` names another host");
+    }
+    if !path
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._~-".contains(c))
+    {
+        return refuse("only a plain path fits: no query, no fragment, no spaces");
+    }
+    if path.split('/').any(|segment| segment == "..") {
+        return refuse("`..` is not a route");
     }
     Ok(())
 }

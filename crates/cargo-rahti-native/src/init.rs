@@ -8,7 +8,7 @@
 //!
 //! - **Additive.** Nothing outside `native/` and the two `rahti.native.*`
 //!   files is touched. The application's `src/`, its `Cargo.toml` and its
-//!   `.env` are not read for anything but two facts and are never written.
+//!   `.env` are not read for anything but three facts and are never written.
 //! - **Idempotent.** Running it twice produces the same tree. The second run
 //!   reports "unchanged" rather than rewriting files with identical contents,
 //!   because a diff of nothing is what tells somebody the run did nothing.
@@ -161,6 +161,19 @@ fn build_config(
     for target in &args.targets {
         if !config.targets.iter().any(|t| t == target) {
             config.targets.push((*target).to_string());
+        }
+    }
+
+    // A package opens on its platform's own route tree as soon as the project
+    // has one. Only an entry nobody set: `"android": "/"` is somebody saying
+    // the Android package opens on the website's home page.
+    for target in config.targets.clone() {
+        if config.start.get(&target).is_none()
+            && let Some(tree) = crate::project::start_tree(&target)
+            && project.has_page(tree)
+        {
+            config.start.set(&target, tree);
+            println!("  start.{target} is {tree} — src/app{tree}/ has a page");
         }
     }
 

@@ -148,3 +148,45 @@ fn doctor_json_is_a_decision_rather_than_a_report() {
     assert_eq!(blocked["ready"], false);
     assert_eq!(blocked["findings"][0]["state"], "missing");
 }
+
+#[test]
+fn a_package_that_would_open_on_a_missing_page_is_told() {
+    let root = std::env::temp_dir().join(format!(
+        "cargo-rahti-native-doctor-start-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src/app/desktop")).unwrap();
+    std::fs::write(root.join("src/app/desktop/page.rs"), "").unwrap();
+    let project = Project {
+        root: root.clone(),
+        package: "my-app".to_string(),
+        lib: "my_app".to_string(),
+        version: "0.1.0".to_string(),
+    };
+
+    let mut config = rahti_native::NativeConfig::new(
+        "My App",
+        "com.example.myapp",
+        "0.1.0",
+        &["windows", "android"],
+    );
+
+    // Nothing set: fine, and it says where a tree would go.
+    let finding = crate::doctor::start_page(&project, &config, "android").unwrap();
+    assert!(finding.state == State::Ok);
+    assert!(finding.advice.contains("src/app/android/page.rs"));
+
+    config.start.set("windows", "/desktop");
+    config.start.set("android", "/android");
+    let windows = crate::doctor::start_page(&project, &config, "windows").unwrap();
+    assert!(windows.state == State::Ok, "{}", windows.advice);
+
+    let android = crate::doctor::start_page(&project, &config, "android").unwrap();
+    assert!(android.state == State::Warning);
+    assert!(android.advice.contains("404"), "{}", android.advice);
+    assert!(android.advice.contains("ROOT_LAYOUT"));
+
+    assert!(crate::doctor::start_page(&project, &config, "other").is_none());
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -107,6 +107,11 @@ pub fn examine(
     findings.extend(shell_agreement(project, config));
     findings.extend(launcher_icons(project));
     findings.extend(release_database(config, release));
+    findings.extend(
+        targets
+            .iter()
+            .filter_map(|t| start_page(project, config, t.name())),
+    );
 
     for target in targets {
         match target {
@@ -143,6 +148,44 @@ pub(crate) fn release_database(config: &NativeConfig, release: bool) -> Option<F
              data that belongs on the device.",
         )
     })
+}
+
+/// Where a package opens, and whether there is a page there.
+///
+/// A missing one is a warning and not a refusal: the check reads folder names,
+/// and a route a build script or a dynamic segment supplies is one it cannot
+/// see. What it catches is the common case, a `start` naming a tree nobody
+/// has written yet, where the package builds, installs and opens on a 404.
+pub(crate) fn start_page(
+    project: &Project,
+    config: &NativeConfig,
+    target: &str,
+) -> Option<Finding> {
+    let tree = crate::project::start_tree(target)?;
+    let path = config.start_path(target);
+    let name = format!("{target} start page");
+
+    if path == "/" {
+        return Some(Finding::ok(
+            name,
+            format!(
+                "opens on /, the website's pages. For screens of its own: write                  src/app{tree}/page.rs and run `cargo rahti native init` (native/README.md)"
+            ),
+        ));
+    }
+    if project.has_page(path) {
+        return Some(Finding::ok(name, format!("opens on {path}")));
+    }
+    Some(Finding::warning(
+        name,
+        format!(
+            "`start.{target}` is `{path}`, and src/app{path}/page.rs is not there, so the
+                package would open on a 404.
+                Fix: write src/app{path}/page.rs, with a layout.rs beside it that declares
+                `pub const ROOT_LAYOUT: bool = true;` so the website's layout is not wrapped
+                around it. Or remove `start.{target}` from rahti.native.json to open on /."
+        ),
+    ))
 }
 
 /// The framework's mark on an application that is not the framework.
