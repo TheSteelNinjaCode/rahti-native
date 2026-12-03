@@ -189,26 +189,10 @@ fn read_existing(project: &Project) -> Result<Option<NativeConfig>, NativeError>
 
     let text = std::fs::read_to_string(&path).map_err(|e| NativeError::io("config", &path, e))?;
 
-    // `NativeConfig::parse` brings a superseded default forward; this is only
-    // so the run says it happened. A security-relevant value changing under
-    // somebody is worth one line of output.
-    if raw_csp(&text).is_some_and(|csp| rahti_native::superseded_csp(&csp)) {
-        println!("  updated `security.csp` — the previous default could not run PulsePoint");
-    }
-
     NativeConfig::parse(&text).map(Some).map_err(|mut e| {
         e.path = Some(path);
         e
     })
-}
-
-/// `security.csp` exactly as the file spells it, before any migration.
-fn raw_csp(text: &str) -> Option<String> {
-    let raw: serde_json::Value = serde_json::from_str(text).ok()?;
-    raw.get("security")?
-        .get("csp")?
-        .as_str()
-        .map(str::to_string)
 }
 
 // ---------------------------------------------------------------- files

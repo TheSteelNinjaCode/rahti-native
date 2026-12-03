@@ -75,8 +75,9 @@ Tests live in `src/tests/`, one file per module.
    compromised. Adding one means three places: the `#[tauri::command]` in the
    shell, `rahti_native::commands()`, and the generated Tauri capability file.
    A page calls `window.rahtiNative.has("<capability>")` (hyphens) and
-   `window.rahtiNative.invoke("<command>")` (underscores); `pp.native` is
-   attached too but a reactive block cannot see it, so nothing documents it.
+   `window.rahtiNative.invoke("<command>")` (underscores). That global is the
+   only way in: a reactive block's `pp` is PulsePoint's own scoped object, so
+   nothing is attached to `pp`.
    What the user is shown the operating system's way — `alert`, `confirm`,
    `notify`, `notification_permission`, `haptic`, `toast`, `share` — is on the
    list by default and needs no key. Their text is the page's, so it is cut by

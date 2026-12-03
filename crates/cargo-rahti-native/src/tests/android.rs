@@ -422,45 +422,16 @@ fn a_key_from_an_earlier_build_does_not_outlive_its_variables() {
 }
 
 #[test]
-fn a_project_patched_by_an_earlier_version_is_upgraded() {
-    // A Gradle file the unconditional patch wrote: `rahtiKeystore["keyAlias"]
-    // as String` throws at configuration time when the file is absent, before
-    // any task, so every build of that project failed — debug included.
-    let legacy = TAURI_GRADLE
-        .replacen(
-            "    buildTypes {",
-            r#"    val rahtiKeystore = Properties().apply {
-        val f = rootProject.file("keystore.properties")
-        if (f.exists()) { f.inputStream().use { load(it) } }
-    }
-    signingConfigs {
-        create("release") {
-            keyAlias = rahtiKeystore["keyAlias"] as String
-            keyPassword = rahtiKeystore["password"] as String
-            storeFile = file(rahtiKeystore["storeFile"] as String)
-            storePassword = rahtiKeystore["storePassword"] as String
-        }
-    }
-    buildTypes {"#,
-            1,
-        )
-        .replacen(
-            "        getByName(\"release\") {",
-            "        getByName(\"release\") {\n            signingConfig = signingConfigs.getByName(\"release\")",
-            1,
-        );
-
-    let upgraded = crate::run::with_signing(&legacy).expect("a recognised shape");
-    assert!(!upgraded.contains("as String"), "{upgraded}");
-    assert!(
-        !upgraded.contains("signingConfig = signingConfigs.getByName"),
-        "{upgraded}"
+fn a_signing_block_that_is_not_this_tools_is_left_alone() {
+    // `rahtiKeystore` in any other shape is somebody's edit. It is reported
+    // as unrecognised, never rewritten.
+    let edited = TAURI_GRADLE.replacen(
+        "    buildTypes {",
+        "    val rahtiKeystore = Properties()
+    buildTypes {",
+        1,
     );
-    assert_eq!(upgraded.matches("signingConfigs {").count(), 1);
-    assert_eq!(
-        crate::run::with_signing(&upgraded).as_deref(),
-        Some(upgraded.as_str())
-    );
+    assert!(crate::run::with_signing(&edited).is_none());
 }
 
 #[test]

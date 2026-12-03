@@ -50,16 +50,15 @@ fn the_script_does_not_reexport_the_tauri_surface() {
 }
 
 #[test]
-fn the_script_attaches_to_pulsepoint_without_editing_it() {
+fn the_bridge_is_one_global_and_leaves_pulsepoint_alone() {
     let js = script();
-    // The bundle publishes `globalThis.pp` when it loads, which is after this
-    // script runs. Intercepting the assignment is what adds the namespace
-    // without a byte of the minified runtime changing.
-    assert!(js.contains("Object.defineProperty(window, \"pp\""), "{js}");
-    // The documented access point is a global. A reactive block's `pp` is an
-    // object PulsePoint supplies to the function it compiles, so `pp.native`
-    // is not reachable there and `window.rahtiNative` is.
     assert!(js.contains("window.rahtiNative = api"), "{js}");
+    // A reactive block's `pp` is an object PulsePoint supplies, so a property
+    // on the global one is unreachable there. Nothing touches `pp`, traps its
+    // assignment, or polls for it.
+    assert!(!js.contains("pp.native"), "{js}");
+    assert!(!js.contains("window.pp"), "{js}");
+    assert!(!js.contains("setInterval"), "{js}");
 }
 
 #[test]

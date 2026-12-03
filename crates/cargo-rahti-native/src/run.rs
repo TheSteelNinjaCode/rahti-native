@@ -840,24 +840,6 @@ const SIGNING_CONFIG: &str = r#"    val rahtiKeystore = Properties().apply {
 const APPLY_SIGNING: &str =
     "            signingConfigs.findByName(\"release\")?.let { signingConfig = it }";
 
-/// What versions before the conditional configuration wrote, replaced in place
-/// so that a project patched by one of them is upgraded rather than skipped.
-const LEGACY_SIGNING_CONFIG: &str = r#"    val rahtiKeystore = Properties().apply {
-        val f = rootProject.file("keystore.properties")
-        if (f.exists()) { f.inputStream().use { load(it) } }
-    }
-    signingConfigs {
-        create("release") {
-            keyAlias = rahtiKeystore["keyAlias"] as String
-            keyPassword = rahtiKeystore["password"] as String
-            storeFile = file(rahtiKeystore["storeFile"] as String)
-            storePassword = rahtiKeystore["storePassword"] as String
-        }
-    }
-"#;
-const LEGACY_APPLY_SIGNING: &str =
-    "            signingConfig = signingConfigs.getByName(\"release\")";
-
 /// `gradle` with release signing wired in, or `None` if its shape is not one
 /// this tool recognises. Idempotent.
 pub(crate) fn with_signing(gradle: &str) -> Option<String> {
@@ -866,13 +848,10 @@ pub(crate) fn with_signing(gradle: &str) -> Option<String> {
     let crlf = gradle.contains("\r\n");
     let text = gradle.replace("\r\n", "\n");
 
-    let text = if text.contains(LEGACY_SIGNING_CONFIG) {
-        text.replacen(LEGACY_SIGNING_CONFIG, SIGNING_CONFIG, 1)
-            .replacen(LEGACY_APPLY_SIGNING, APPLY_SIGNING, 1)
-    } else if text.contains(SIGNING_CONFIG) {
+    let text = if text.contains(SIGNING_CONFIG) {
         text
     } else if text.contains("rahtiKeystore") {
-        // Somebody's own edit of an earlier patch: theirs to keep.
+        // A signing block that is not this tool's: theirs to keep.
         return None;
     } else {
         if !text.contains(CONFIG_ANCHOR) || !text.contains(RELEASE_ANCHOR) {

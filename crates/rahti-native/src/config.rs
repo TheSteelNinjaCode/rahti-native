@@ -448,37 +448,6 @@ pub fn default_csp() -> String {
         .to_string()
 }
 
-/// Policies a previous Rahti wrote as its default, and would write differently
-/// now.
-///
-/// `security.csp` is stored, so a project keeps whatever it was created with —
-/// right for a value somebody tuned, wrong for one nobody touched. Without this
-/// list a framework-level correction to the default could never reach an
-/// existing project.
-///
-/// An entry is matched byte for byte. A policy that differs by so much as a
-/// space is one somebody edited, and is left exactly as it is.
-const SUPERSEDED_CSPS: &[&str] = &[
-    // Shipped while PulsePoint compiled bindings in the browser.
-    "default-src 'self'; script-src 'self' 'unsafe-eval'; \
-     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
-     font-src 'self' data:; connect-src 'self' ws: http://127.0.0.1:*; \
-     frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
-    // Shipped before Trusted Types.
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' data: blob:; font-src 'self' data:; \
-     connect-src 'self' ws: http://127.0.0.1:*; frame-ancestors 'none'; \
-     object-src 'none'; base-uri 'self'",
-];
-
-/// Whether `csp` is an old default this build would now write differently.
-///
-/// Used by `cargo rahti native init` to bring an untouched policy forward, the
-/// same way an unedited scaffold file is regenerated.
-pub fn superseded_csp(csp: &str) -> bool {
-    SUPERSEDED_CSPS.contains(&csp)
-}
-
 fn yes() -> bool {
     true
 }
@@ -531,30 +500,13 @@ impl NativeConfig {
         })
     }
 
-    /// Parse, migrate, and validate, without a file.
-    ///
-    /// Migration comes before validation on purpose. A stored value this build
-    /// would now write differently is corrected here, so every caller — `init`,
-    /// `doctor`, `build` — sees the corrected configuration, and a project
-    /// created by an older Rahti is not refused by a rule that did not exist
-    /// when its file was written. See [`superseded_csp`].
+    /// Parse and validate, without a file.
     pub fn parse(text: &str) -> Result<Self, NativeError> {
-        let mut config: NativeConfig = serde_json::from_str(text).map_err(|e| {
+        let config: NativeConfig = serde_json::from_str(text).map_err(|e| {
             NativeError::new("config", format!("rahti.native.json is not valid: {e}"))
         })?;
-        config.migrate();
         config.validate()?;
         Ok(config)
-    }
-
-    /// Bring stored values this build owns forward.
-    ///
-    /// Only values that are byte-identical to something a previous Rahti wrote
-    /// as *its* default. Anything somebody edited is theirs and is untouched.
-    fn migrate(&mut self) {
-        if superseded_csp(&self.security.csp) {
-            self.security.csp = default_csp();
-        }
     }
 
     /// Serialize, formatted the way `init` writes it.

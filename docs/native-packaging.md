@@ -30,6 +30,51 @@ no warning.
 markup. What the user sees is a WebView, and the controls in it are the
 browser's, not the platform's.
 
+## Already done: what not to build
+
+For whoever adds a feature, an agent most of all. Every row is something a
+package does by default. Work on a packaged application is pages, RPCs and
+rules; nothing below is rebuilt, wrapped or configured per application.
+
+| Need | It is already | What you write |
+| --- | --- | --- |
+| A phone screen, a desktop screen | A route tree per package, opened through `start` | A page under `src/app/android/` or `src/app/desktop/` |
+| Room for the status bar, the cutout and the keyboard | Padded by every Android build | Nothing. No safe-area CSS for the top of the page. |
+| A launch screen | Installed by every Android build | Its two colours, if the defaults are wrong |
+| The Back button | The WebView's history; the rahti-ui `Dialog`, `AlertDialog`, `Sheet` and `Drawer` close on it | Nothing for those. An overlay of your own owns a history entry while open. |
+| Downloads | Saved to the device's Downloads | `<a download>` or an attachment response |
+| Links to other sites, `target="_blank"` | Opened in the user's browser | A plain `<a>` |
+| Pull to refresh | In the bridge | `data-rahti-pull-to-refresh` on the element that scrolls |
+| Dialogs, notifications, vibration, toast, share | Native commands, on with no key | `window.rahtiNative.invoke(...)` behind `has(...)`, with the web fallback |
+| Push on Android | Wired by the build | `native/google-services.json`, which the user supplies |
+| `AUTH_SECRET` | Generated on the device | Nothing. Never set, bundle or commit one. |
+| Where the database, uploads and logs go | Resolved outside the installation | Nothing. Never write beside the executable. |
+| `public/` in the package | Compiled in and staged | Nothing |
+| The Content-Security-Policy | The web deployment's, with Trusted Types | Nothing. Never add `'unsafe-inline'` or `'unsafe-eval'` to `script-src`. |
+| Signing a test build | The machine's own key | Nothing |
+| An icon at every size | `cargo rahti native icon <image>` | One square image |
+| Knowing a change works on a device | `build --target android --debug --device emulator`, then `native/.rahti/build.json` | Nothing |
+| "Can't connect" for a hosted application | The bundled start page | Its words, if they should differ |
+
+One thing a package changes that a page has to know: **the origin is new on
+every launch**, because the embedded server's port is assigned by the operating
+system. `localStorage`, `sessionStorage` and IndexedDB therefore start empty
+each time. Keep what should survive a restart in a cookie, which ignores the
+port, or on the server.
+
+### Rahti UI in a package
+
+Rahti UI components are HTML and behave in a package as they do on the web.
+What is specific to one:
+
+| Component | In a package |
+| --- | --- |
+| `NativeNavigation` | Built for it: a bottom bar on Android, an icon rail on Windows, absent in a browser. Put it in a tree's root layout. It reads `window.rahtiNative.platform`, so it appears on an `android.remote` hosted page too. |
+| `Dialog`, `AlertDialog`, `Sheet`, `Drawer` | Close on the Back button, and stay on the page. |
+| `Toast` (`window.toast`) | An HTML toast, and the fallback for `invoke("toast")`. The two are independent. |
+| `Resizable` | Remembers its layout across launches, in a cookie. |
+| `Popover`, `Tooltip`, `HoverCard`, `DropdownMenu`, `ContextMenu`, `Menubar` | Need the Popover API in the device's WebView; the bridge says so on screen when it is missing. |
+
 ## Prerequisites
 
 Packaging is a separate install, which is what makes it optional:
@@ -59,8 +104,7 @@ used. One that does not is passed over, for the build's process only, in favour
 of a suitable JDK already on the machine, and the build prints which.
 
 The generated `native/build.rs` links the Android library for 16 KB memory
-pages, which Google Play requires of current apps. A shell generated before this
-picks it up from `cargo rahti native init`, unless its `build.rs` was edited.
+pages, which Google Play requires of current apps.
 
 ## The commands
 
@@ -164,11 +208,6 @@ Android build and deployment.
 The application is outside `native/`'s deliberately separate Cargo workspace.
 Tauri CLI 2.8 introduced the additional watch folders needed to observe it;
 `doctor` refuses an older CLI and prints the upgrade command.
-
-An existing project gets this behavior after updating `cargo-rahti-native` and
-running `cargo rahti native init` again. Untouched generated shell files are
-updated; an application-owned file you edited remains yours and is reported,
-as usual.
 
 ## Your application has to expose its startup
 
@@ -466,8 +505,8 @@ to own a history entry while it is open. It pushes one on the page's own URL
 when it opens, closes when a `popstate` takes the page back off it, and takes
 its entry back off when it is closed any other way. PulsePoint does not fetch
 the page again for an entry of the document already on screen, so the page
-stays mounted. The rahti-ui `Drawer` works this way; a `Dialog` or `Sheet`
-does not yet, and Back leaves a page with one open.
+stays mounted. The rahti-ui `Dialog`, `AlertDialog`, `Sheet` and `Drawer`
+work this way.
 
 ### Android and downloads
 
@@ -491,12 +530,6 @@ Three limits follow from how a WebView reports a download:
   a route instead.
 
 It is not a native command: a page cannot say where a file goes.
-
-The launcher icon has the same kind of trap: Android shows only the middle of
-the adaptive icon's 108dp layer through the launcher's mask. The default icons
-and everything `cargo rahti native icon` writes keep the whole image inside
-the 66dp circle every mask keeps, so even a round launcher neither crops nor
-shifts it.
 
 ### The database
 
@@ -897,8 +930,7 @@ and PulsePoint supplies the `pp` visible inside it. That `pp` is not
 
 Making `pp.native` work would mean changing the runtime bundle, which Rahti
 does not do. `window` *is* reachable from inside a component script, so the
-bridge is a global. The shell still attaches `pp.native` where it can, and
-nothing is documented as depending on it.
+bridge is a global, and it is the only one: there is no `pp.native`.
 
 The bridge is a framework-owned script the shell injects before any page script
 runs. PulsePoint's bundle is not edited, patched or wrapped.

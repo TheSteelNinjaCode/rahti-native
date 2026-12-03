@@ -90,7 +90,6 @@ pub use config::{
     AndroidConfig, AuthConfig, BundleConfig, DatabaseConfig, DatabaseMode, DevelopmentConfig,
     MIN_ANDROID_SDK, NativeConfig, SCHEMA_VERSION, SecurityConfig, SplashConfig, StartConfig,
     TARGETS, WindowConfig, check_identifier, check_product_name, check_version, default_csp,
-    superseded_csp,
 };
 pub use development::{apply_development_env, loopback_database_port};
 pub use error::NativeError;

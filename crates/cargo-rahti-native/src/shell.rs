@@ -724,9 +724,8 @@ fn open_window(app: &tauri::AppHandle, base_url: &str) -> tauri::Result<()> {{
         .title(WINDOW_TITLE)
         .inner_size(WINDOW_WIDTH, WINDOW_HEIGHT)
         .resizable(WINDOW_RESIZABLE)
-        // The bridge, injected before any page script runs. It attaches
-        // `window.rahtiNative` (and `pp.native`, where it can) when the bundle publishes it;
-        // the runtime bundle itself is untouched.
+        // The bridge, injected before any page script runs. It publishes
+        // `window.rahtiNative`; the runtime bundle itself is untouched.
         .initialization_script(&rahti_native::bridge_script(
             Platform::current().name(),
             VERSION,
@@ -1404,6 +1403,31 @@ will not replace one you have edited unless you name it:
 ```text
 cargo rahti native init --force
 ```
+
+## Already done: what not to build
+
+Work on this application is pages, RPCs and rules. A package already does the
+rest, and none of it is rebuilt per application:
+
+| Need | What you write |
+| --- | --- |
+| A phone screen, a desktop screen | A page under `src/app/android/` or `src/app/desktop/` |
+| Room for the status bar, the cutout and the keyboard | Nothing: every Android build pads the page |
+| A launch screen, downloads, links to other sites | Nothing: `<a download>` and a plain `<a>` work |
+| Pull to refresh | `data-rahti-pull-to-refresh` on the element that scrolls |
+| Dialogs, notifications, vibration, toast, share | `window.rahtiNative.invoke(...)` behind `has(...)`; see below |
+| `AUTH_SECRET`, the database path, uploads, `public/` | Nothing: never set a secret or write beside the executable |
+| The Content-Security-Policy | Nothing: never add `'unsafe-inline'` or `'unsafe-eval'` to `script-src` |
+| Signing a test build, an icon at every size | Nothing, and `cargo rahti native icon <image>` |
+| Knowing a change works on a device | `cargo rahti native build --target android --debug --device emulator` |
+
+The origin is new on every launch, so `localStorage` starts empty each time:
+keep what should survive a restart in a cookie or on the server. The Back
+button walks the page's history: the rahti-ui `Dialog`, `AlertDialog`, `Sheet`
+and `Drawer` close on it, and an overlay of your own owns a history entry
+while it is open.
+
+The whole account is `docs/conventions/native-packaging.md`.
 
 ## What is here
 
