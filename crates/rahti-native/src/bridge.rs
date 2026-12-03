@@ -132,17 +132,26 @@ fn script(platform: &str, version: &str, commands: &[&str], capabilities: &[&str
   // `window` *is* reachable from inside a compiled block, so this is.
   window.rahtiNative = api;
 
-  // A target=_blank navigation requests another WebView. Android has no
-  // supported new-window hook and desktop WebViews may discard the request,
-  // so keep internal links in this window and hand external ones to the
-  // deliberately narrow native opener.
-  document.addEventListener("click", function (event) {{
-    if (event.defaultPrevented || event.button !== 0) return;
-
-    var target = event.target;
+  function element(target) {{
     if (target && target.nodeType !== 1) target = target.parentElement;
-    var anchor = target && target.closest ? target.closest("a[href]") : null;
-    if (!anchor || String(anchor.target).toLowerCase() !== "_blank") return;
+    return target && target.closest ? target : null;
+  }}
+
+  // A link that asks for another window: target=_blank, or a Ctrl-, Shift-
+  // or middle-click, which a browser opens in a new tab or window. An
+  // installed application has no tabs, Android has no supported new-window
+  // hook and desktop WebViews may discard the request, so keep internal links
+  // in this window and hand external ones to the deliberately narrow native
+  // opener.
+  function follow(event) {{
+    if (event.defaultPrevented || (event.button !== 0 && event.button !== 1)) return;
+
+    var target = element(event.target);
+    var anchor = target ? target.closest("a[href]") : null;
+    if (!anchor || anchor.hasAttribute("download")) return;
+    var elsewhere = String(anchor.target).toLowerCase() === "_blank" ||
+      event.button === 1 || event.ctrlKey || event.shiftKey || event.metaKey;
+    if (!elsewhere) return;
 
     var url;
     try {{
@@ -164,7 +173,55 @@ fn script(platform: &str, version: &str, commands: &[&str], capabilities: &[&str
       // safe fallback if Tauri's bridge was unavailable during an early tap.
       window.location.href = url.href;
     }});
-  }}, true);
+  }}
+
+  document.addEventListener("click", follow, true);
+  document.addEventListener("auxclick", follow, true);
+
+  // An installed application behaves like one, not like a web page. A WebView
+  // is a browser, and answers a right-click, F5, Ctrl+P or a dragged image
+  // the way a browser does. Each default below stands only when the page has
+  // not handled the event itself, so a page that draws its own context menu
+  // or gives Ctrl+S a meaning of its own keeps it.
+
+  // The browser's menu (Back, Reload, Save as, Print) is not the
+  // application's. Text fields keep theirs, for cut, copy and paste, and so
+  // does text the person has selected.
+  document.addEventListener("contextmenu", function (event) {{
+    if (event.defaultPrevented) return;
+    var target = element(event.target);
+    if (target && target.closest("input, textarea, [contenteditable]")) return;
+    var selection = window.getSelection ? String(window.getSelection()) : "";
+    if (selection.trim()) return;
+    event.preventDefault();
+  }});
+
+  // Dragging a link or an image out of the window is a browser's gesture.
+  // Something the page made draggable stays draggable.
+  document.addEventListener("dragstart", function (event) {{
+    if (event.defaultPrevented) return;
+    var target = event.target;
+    if (!target || target.nodeType !== 1 || !target.closest) return;
+    if (target.closest("[draggable=\"true\"]")) return;
+    if (target.closest("a[href], img")) event.preventDefault();
+  }});
+
+  // Reload, print, save, find, view source, history, downloads, caret
+  // browsing and zoom: the browser's keys, on a keyboard. A page that gives
+  // one of them a meaning of its own (Ctrl+S to save, Ctrl+F to search its
+  // list) handles the keydown first and calls preventDefault.
+  if ({platform} === "windows") {{
+    var CTRL_KEYS = ["r", "p", "s", "f", "g", "u", "j", "h", "=", "+", "-", "0"];
+    document.addEventListener("keydown", function (event) {{
+      if (event.defaultPrevented) return;
+      var key = String(event.key).toLowerCase();
+      var ctrl = (event.ctrlKey || event.metaKey) && !event.altKey;
+      if (key === "f5" || key === "f3" || key === "f7" || key === "browserrefresh" ||
+          (ctrl && CTRL_KEYS.indexOf(key) !== -1)) {{
+        event.preventDefault();
+      }}
+    }});
+  }}
 
   // Popover is the only hard browser feature used by Rahti UI's overlay
   // components. Do not impose it on applications that render no popover; if

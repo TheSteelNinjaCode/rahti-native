@@ -40,6 +40,7 @@ rules; nothing below is rebuilt, wrapped or configured per application.
 | --- | --- | --- |
 | A phone screen, a desktop screen | A route tree per package, opened through `start` | A page under `src/app/android/` or `src/app/desktop/` |
 | Room for the status bar, the cutout and the keyboard | Padded by every Android build | Nothing. No safe-area CSS for the top of the page. |
+| Not behaving like a web page | The bridge turns off the WebView's right-click menu, browser keys and link dragging; each tree's stylesheet sets the platform's look | Pages to the checklists in "Make it feel native" |
 | A launch screen | Installed by every Android build | Its two colours, if the defaults are wrong |
 | The Back button | The WebView's history; the rahti-ui `Dialog`, `AlertDialog`, `Sheet` and `Drawer` close on it | Nothing for those. An overlay of your own owns a history entry while open. |
 | Downloads | Saved to the device's Downloads | `<a download>` or an attachment response |
@@ -53,6 +54,7 @@ rules; nothing below is rebuilt, wrapped or configured per application.
 | The Content-Security-Policy | The web deployment's, with Trusted Types | Nothing. Never add `'unsafe-inline'` or `'unsafe-eval'` to `script-src`. |
 | Signing a test build | The machine's own key | Nothing |
 | An icon at every size | `cargo rahti native icon <image>` | One square image |
+| Seeing a package's screens while you build them | A browser at the package's size, with `?rahti-native=android` or `?rahti-native=windows` | Nothing: see "Build in a browser, prove on a device" |
 | Knowing a change works on a device | `build --target android --debug --device emulator`, then `native/.rahti/build.json` | Nothing |
 | "Can't connect" for a hosted application | The bundled start page | Its words, if they should differ |
 
@@ -186,6 +188,68 @@ excludes:
 A debug package carries the values `development.env` names, and the build says
 which. Keep it on your own devices.
 
+## Build in a browser, prove on a device
+
+A package runs the same router and the same pages as the website, so most of
+the work on one is done in a browser, where a change is a restart and a
+reload instead of a build and an install. The emulator and the Windows build
+are for the part the operating system owns, and for the last check.
+
+Open the package's tree in a browser at the package's size — about 400 by 850
+for a phone, a desktop window for Windows — with the simulated bridge on:
+
+```text
+http://localhost:3000/android?rahti-native=android
+http://localhost:3000/desktop?rahti-native=windows
+```
+
+In development mode the dev client then publishes `window.rahtiNative` in
+that tab, with that `platform` and that platform's allowlist, so `has(...)`
+answers as the package would and a component that reads `platform` (Rahti
+UI's `NativeNavigation`) renders its bottom bar or icon rail. It stays on for
+the tab across reloads and navigation; `?rahti-native=off` turns it off.
+
+Each `invoke` is recorded in `.rahti/dev.log` as a `native` entry with the
+command and its payload, listed by `cargo rahti status` and MCP
+`browser_status`, and then does what the page's own web fallback does:
+`alert` and `confirm` are the browser's dialogs, `notify` is a browser
+`Notification`, `open_external` a new tab, `choose_file` a file input that
+answers with the file's name, `toast` the application's `window.toast`, `share`
+`navigator.share`. A command outside the allowlist and an `open_external` or
+`share` with a link that is not `http`, `https` or `mailto` are refused as
+the package refuses them. `push_token` has no stand-in and rejects.
+
+What the simulator proves is the page's half: the screen, its layout at that
+size, and that a button calls `notify` with the right payload. It does not
+exist outside development mode, a release build and a static export never
+contain it, and it never replaces a real bridge, so a package under `native
+dev` keeps its own. `version` reads `simulated`.
+
+Where each kind of change is checked:
+
+| The change touches | Check it in | Why |
+| --- | --- | --- |
+| Layout, styling, components, a screen at phone or desktop size | The browser, at that size | Same HTML and CSS as the WebView |
+| RPCs, validation, the database, auth, jobs | The browser and the test suite | The same router answers in a package |
+| Forms, lists, state, navigation inside a tree | The browser | PulsePoint behaves the same in the WebView |
+| `NativeNavigation`, anything that reads `platform` or `has(...)` | The browser with `?rahti-native=…` | The simulated bridge answers as the package's would |
+| What a native call is given | The browser with `?rahti-native=…`, then `native` entries in `cargo rahti status` | The call and its payload are recorded |
+| The dialog, notification, haptic, toast or share sheet itself | A device or the emulator | Drawn by the operating system |
+| The Back button, the status bar, the cutout, the keyboard, the launch screen | The emulator | Done by the Android activity, not the page |
+| Pull to refresh | The emulator; a `rahti:refresh` handler can be dispatched in a browser | The gesture is the bridge's |
+| Push | A device or an emulator with Google Play, and `native/google-services.json` | It travels through Firebase |
+| Downloads, links to other sites | The emulator | Handed to the operating system |
+| Storage that has to survive a restart | The emulator | A package's origin is new on every launch; a browser keeps its storage |
+| Popover-based components on an old device | The emulator, `native doctor` | The device's WebView decides |
+| A right-click, the browser keys, dragging a link | A Windows build | The bridge turns them off in a package only |
+| The Windows window: size, title, icon | `native dev --target windows` | The shell owns the window |
+
+For a coding agent, this is the order of work: build and check in the browser
+first, and build a package — `cargo rahti native build --target android
+--debug --device emulator` — when the change touches a row that names the
+emulator or a device, or when someone asks for a package, and once before
+reporting a native feature finished.
+
 ## Development reload
 
 `dev` stays running and watches the application as well as the generated
@@ -282,11 +346,13 @@ package opens on a tree of its own:
 | Tree | URL | For | Build it as |
 | --- | --- | --- | --- |
 | `src/app/` (everything else) | `/…` | Browsers | The website, responsive if it should work in a phone's browser. |
-| `src/app/android/` | `/android/…` | The Android package | One job per screen, bottom navigation, sheets rather than dialogs, large touch targets, the system Back button, pull to refresh on lists. |
-| `src/app/desktop/` | `/desktop/…` | The Windows package | Dense tables, several panes, a sidebar or menu bar, context menus, keyboard shortcuts. |
+| `src/app/android/` | `/android/…` | The Android package | An Android application, not a web page: one job per screen, bottom navigation, sheets rather than dialogs, large touch targets, press feedback, the system Back button, pull to refresh on lists. See "Make it feel native". |
+| `src/app/desktop/` | `/desktop/…` | The Windows package | A Windows application, not a web page: dense tables, several panes, a sidebar or menu bar, context menus of its own, keyboard shortcuts. See "Make it feel native". |
 
 One command writes both trees, each with a first page and a root layout that
-loads the same stylesheet and runtime entry as `src/app/layout.rs`:
+loads the same stylesheet and runtime entry as `src/app/layout.rs`, then the
+tree's own `public/css/android.css` or `public/css/desktop.css` (see "Make it
+feel native"):
 
 ```text
 cargo rahti generate native-routes
@@ -319,6 +385,7 @@ pub fn layout(children: Html) -> Html {
         <html lang="en">
             <head>
                 // the same stylesheet and runtime entry as src/app/layout.rs
+                <link href=@{rahti::asset("/css/android.css")} rel="stylesheet" />
             </head>
             <body><slot /></body>
         </html>
@@ -345,6 +412,91 @@ because a path is true everywhere: with `android.remote` the pages come from
 your deployment, which cannot trust a header saying what is asking. There the
 Android package opens the hosted address at `start.android`:
 `https://app.example.com/android`.
+
+## Make it feel native
+
+A package is an Android application or a Windows application. The website is
+the rest of `src/app/`. Every page under `src/app/android/` and
+`src/app/desktop/` looks, feels and behaves like the platform it runs on, and
+nothing on it gives itself away as a web page: no site header, no text that
+selects under a long press, no browser menu on a right-click, no hover a finger
+cannot do. That is the rule for whoever adds a screen, and for a coding agent
+it is the default — a native screen is never "the website at a smaller width".
+
+Three layers carry it:
+
+| Layer | What it does | What you do |
+| --- | --- | --- |
+| The bridge, in every package | Turns off what the WebView does as a browser: its own right-click menu (text fields and selected text keep cut, copy and paste), dragging a link or an image out of the window, and a Ctrl-, Shift- or middle-click opening another window. On Windows, also the browser's keys: F5, Ctrl+R, Ctrl+P, Ctrl+S, Ctrl+F, F3, Ctrl+G, Ctrl+U, Ctrl+J, Ctrl+H, F7 and Ctrl with `+`, `-` or `0`. The shell turns zoom by Ctrl and the wheel off. | Nothing. A page that gives one of these a meaning of its own — its own context menu, Ctrl+S to save, Ctrl+F to search its list — handles the event and calls `preventDefault()`, and the bridge leaves it alone. |
+| The tree's stylesheet, `public/css/android.css` or `public/css/desktop.css` | Written by `cargo rahti generate native-routes` and linked by the tree's root layout after the project's own: the system's light or dark (`color-scheme`), the system typeface, no text selection outside fields, no link or image drag. Android adds no tap flash and `touch-action: manipulation`; Windows adds the arrow pointer. | It is yours. Content a reader may copy opts back in with `user-select: text` (Tailwind: `select-text`). |
+| Your pages | Everything in the checklists below. | Build to them. |
+
+The stylesheet applies in the browser too, so the browser check above shows the
+look. The bridge's defaults exist only in a package: check a right-click and
+the browser keys on a Windows build.
+
+### Android
+
+Look:
+
+- The system typeface and the system's light or dark. A theme of the
+  application's own is a setting inside it, and starts from the system's.
+- Touch targets at least 48 by 48 pixels, body text 16 pixels, content edge to
+  edge: full-width lists and rows, not cards in a website's grid.
+- A top bar with the screen's title, and `NativeNavigation` at the bottom for
+  three to five top-level destinations.
+- None of the website's furniture: no site header or footer, breadcrumbs,
+  "back to top", cookie banner, or a control that only appears on hover.
+
+Feel:
+
+- A press answers with `:active` (Tailwind `active:`), never with hover alone.
+- A choice opens a `Sheet` or `Drawer` from the bottom; a confirmation is an
+  `AlertDialog` or `invoke("confirm")`, not a centred web modal.
+- Moving between screens is PulsePoint navigation inside the tree, never a full
+  page load; a slow screen has a `loading.rs`.
+- Lists and feeds have pull to refresh (`data-rahti-pull-to-refresh`).
+- A form field says what it holds — `type`, `inputmode`, `autocomplete`,
+  `enterkeyhint` — so the right keyboard opens.
+
+Behaviour:
+
+- Back closes what is open, then goes back a screen. An overlay of your own
+  owns a history entry while open.
+- What the operating system shows — notifications, toasts, haptics, sharing,
+  confirmations — goes through `window.rahtiNative`, with the web fallback.
+- A link to another site opens the user's browser, so a screen links away only
+  on purpose.
+- What has to survive a restart is in a cookie or on the server.
+
+### Windows
+
+Look:
+
+- The system typeface (Segoe UI) and the system's light or dark.
+- Desktop density: controls about 32 pixels high, 14-pixel text, several panes
+  (`Resizable`), dense tables, a sidebar or an icon rail (`NativeNavigation`)
+  or a menu bar (`Menubar`).
+- None of the website's furniture, as on Android.
+
+Feel:
+
+- The arrow pointer over controls, hover states (a mouse hovers), and a visible
+  focus ring (`:focus-visible`).
+- Every action is reachable from the keyboard: Tab order, Enter to submit,
+  Escape to close, and shortcuts for what is done often (Ctrl+N, Delete, F2),
+  declared on `keydown` with `preventDefault()` and shown beside the command in
+  its menu.
+- A right-click on an item opens the application's own `ContextMenu`, or
+  nothing; never the browser's.
+- Menus are `DropdownMenu` and `Menubar`; a form in a `Dialog`.
+
+Behaviour:
+
+- A confirmation or a message is `invoke("confirm")` or `invoke("alert")`, the
+  system's dialog; a notification is `invoke("notify")`.
+- The application is one window. A link to another site opens the user's
+  browser.
 
 ## `native/` is yours
 

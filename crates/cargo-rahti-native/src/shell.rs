@@ -1521,8 +1521,8 @@ where:
 | Tree | URL | For | Build it as |
 | --- | --- | --- | --- |
 | `src/app/` (everything else) | `/…` | Browsers | The website, responsive if it should work on a phone's browser. |
-| `src/app/android/` | `/android/…` | The Android package | The few things somebody does on a phone: one job per screen, bottom navigation, sheets rather than dialogs, large touch targets, the system Back button. |
-| `src/app/desktop/` | `/desktop/…` | The Windows package | The detailed version: dense tables, several panes, a sidebar or menu bar, context menus, keyboard shortcuts. |
+| `src/app/android/` | `/android/…` | The Android package | An Android application, not a web page: one job per screen, bottom navigation, sheets rather than dialogs, large touch targets, press feedback, the system Back button. |
+| `src/app/desktop/` | `/desktop/…` | The Windows package | A Windows application, not a web page: dense tables, several panes, a sidebar or menu bar, context menus of its own, keyboard shortcuts. |
 
 Rules for whoever adds a screen, person or agent:
 
@@ -1543,6 +1543,31 @@ Rules for whoever adds a screen, person or agent:
 when a package would open on a page that is not there. A target with no entry
 opens on `/`. With `android.remote`, the Android package opens the hosted
 address at `start.android`.
+
+## Make it feel native
+
+Every page under `src/app/android/` and `src/app/desktop/` looks, feels and
+behaves like the platform it runs on, and nothing on it gives itself away as a
+web page. Three layers carry that:
+
+- **The bridge**, in every package, turns off what the WebView does as a
+  browser: its own right-click menu (text fields and selected text keep cut,
+  copy and paste), dragging a link or an image out, a Ctrl-, Shift- or
+  middle-click opening another window, and on Windows the browser's keys (F5,
+  Ctrl+R, Ctrl+P, Ctrl+S, Ctrl+F, the zoom keys and the rest). A page that
+  handles one of these events itself keeps it.
+- **The tree's stylesheet**, `public/css/android.css` or
+  `public/css/desktop.css`, written by `cargo rahti generate native-routes`
+  and yours to edit: the system's light or dark, the system typeface, no text
+  selection outside fields, no tap flash on Android, the arrow pointer on
+  Windows.
+- **Your pages**: no website header or footer; press feedback rather than
+  hover on Android; keyboard shortcuts, focus rings and a `ContextMenu` of
+  their own on Windows; the system's dialogs and notifications through
+  `window.rahtiNative`.
+
+The checklist for each platform is "Make it feel native" in
+`docs/conventions/native-packaging.md`.
 
 ## What a page can ask for
 

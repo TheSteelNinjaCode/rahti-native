@@ -65,7 +65,7 @@ fn the_bridge_is_one_global_and_leaves_pulsepoint_alone() {
 fn blank_links_work_without_a_second_webview() {
     let js = script();
     assert!(
-        js.contains("String(anchor.target).toLowerCase() !== \"_blank\""),
+        js.contains("String(anchor.target).toLowerCase() === \"_blank\""),
         "{js}"
     );
     assert!(js.contains("url.origin === window.location.origin"), "{js}");
@@ -177,4 +177,47 @@ fn the_bridge_offers_a_platform_only_what_it_has() {
 
     let phone = bridge_script("android", "1.2.3");
     assert!(phone.contains("\"haptic\""), "{phone}");
+}
+
+/// A package is an application, not a web page: the WebView's own answers to
+/// a right-click, a dragged image and a browser key are turned off, and only
+/// where the page has not answered first.
+#[test]
+fn the_browser_behaviour_of_the_webview_is_turned_off() {
+    let js = script();
+    assert!(js.contains("addEventListener(\"contextmenu\""), "{js}");
+    assert!(js.contains("addEventListener(\"dragstart\""), "{js}");
+    assert!(js.contains("addEventListener(\"keydown\""), "{js}");
+    // Text fields keep their cut/copy/paste menu, and a page's own handler
+    // wins over every default.
+    assert!(
+        js.contains("closest(\"input, textarea, [contenteditable]\")"),
+        "{js}"
+    );
+    assert!(
+        js.matches("if (event.defaultPrevented) return;").count() >= 3,
+        "{js}"
+    );
+}
+
+/// The keyboard rules are a desktop's: Android has no F5.
+#[test]
+fn browser_keys_are_turned_off_on_windows_only() {
+    assert!(script().contains("if (\"windows\" === \"windows\")"));
+    assert!(bridge_script("android", "1.0.0").contains("if (\"android\" === \"windows\")"));
+}
+
+/// A Ctrl-, Shift- or middle-click asks a browser for another window; a
+/// package keeps an internal link in its own and hands an external one out.
+#[test]
+fn a_link_asking_for_another_window_stays_in_the_application() {
+    let js = script();
+    assert!(
+        js.contains("addEventListener(\"auxclick\", follow, true)"),
+        "{js}"
+    );
+    assert!(
+        js.contains("event.ctrlKey || event.shiftKey || event.metaKey"),
+        "{js}"
+    );
 }
