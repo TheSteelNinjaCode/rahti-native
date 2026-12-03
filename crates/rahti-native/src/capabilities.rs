@@ -133,6 +133,27 @@ pub fn commands() -> &'static [NativeCommand] {
             only: Some("android"),
             summary: "A short vibration that answers a touch.",
         },
+        NativeCommand {
+            name: "toast",
+            capability: "toast",
+            kind: Capability::Present,
+            only: Some("android"),
+            summary: "A line of text that appears over the application and goes away.",
+        },
+        NativeCommand {
+            name: "share",
+            capability: "share",
+            kind: Capability::Handoff,
+            only: Some("android"),
+            summary: "Open the system share sheet with text or a link; the user picks where it goes.",
+        },
+        NativeCommand {
+            name: "push_token",
+            capability: "push-token",
+            kind: Capability::Inspect,
+            only: Some("android"),
+            summary: "This installation's push token, for the application's server to send to.",
+        },
     ]
 }
 
@@ -187,6 +208,26 @@ pub fn title_text(text: &str) -> String {
 /// A notification's body: at most [`NOTIFICATION_TEXT_MAX`] characters.
 pub fn notification_text(text: &str) -> String {
     presentable(text, NOTIFICATION_TEXT_MAX, true)
+}
+
+/// What the share sheet is handed: the text, then the link on a line of its
+/// own. `None` when there is nothing to share or the link is not one this
+/// application will hand on.
+///
+/// The link is held to [`is_external_url`], so a share cannot carry a
+/// `file:` or `javascript:` URL to whatever the user picks.
+pub fn share_text(text: Option<&str>, url: Option<&str>) -> Option<String> {
+    let text = text.map(dialog_text).filter(|text| !text.is_empty());
+    let url = url.map(str::trim).filter(|url| !url.is_empty());
+    if url.is_some_and(|url| !is_external_url(url)) {
+        return None;
+    }
+    match (text, url) {
+        (Some(text), Some(url)) => Some(format!("{text}\n{url}")),
+        (Some(text), None) => Some(text),
+        (None, Some(url)) => Some(url.to_string()),
+        (None, None) => None,
+    }
 }
 
 fn presentable(text: &str, max: usize, lines: bool) -> String {

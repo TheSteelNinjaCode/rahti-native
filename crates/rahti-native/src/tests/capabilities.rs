@@ -19,6 +19,9 @@ fn the_allowlist_is_exactly_what_it_says_it_is() {
             "notification_permission",
             "notify",
             "haptic",
+            "toast",
+            "share",
+            "push_token",
         ]
     );
 }
@@ -180,5 +183,34 @@ fn a_url_that_is_not_a_url_is_refused() {
         "https://example.com\u{0}",
     ] {
         assert!(!is_external_url(bad), "{bad:?} was allowed");
+    }
+}
+
+#[test]
+fn a_share_carries_text_and_only_a_link_that_goes_somewhere_else() {
+    assert_eq!(
+        share_text(Some("Look at this"), Some("https://example.com/a")).as_deref(),
+        Some("Look at this\nhttps://example.com/a")
+    );
+    assert_eq!(
+        share_text(Some("  Just text "), None).as_deref(),
+        Some("Just text")
+    );
+    assert_eq!(
+        share_text(None, Some("https://example.com")).as_deref(),
+        Some("https://example.com")
+    );
+
+    // Nothing to share is not a share.
+    assert_eq!(share_text(None, None), None);
+    assert_eq!(share_text(Some("   "), Some("")), None);
+
+    // And the link is held to the same rule as `open_external`.
+    for bad in [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "data:text/html,x",
+    ] {
+        assert_eq!(share_text(Some("see"), Some(bad)), None, "{bad}");
     }
 }

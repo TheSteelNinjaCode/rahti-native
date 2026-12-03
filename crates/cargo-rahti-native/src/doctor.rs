@@ -116,7 +116,10 @@ pub fn examine(
     for target in targets {
         match target {
             Platform::Windows => findings.extend(windows(release)),
-            Platform::Android => findings.extend(android(project, config, release)),
+            Platform::Android => {
+                findings.extend(android(project, config, release));
+                findings.push(push(project, config));
+            }
             Platform::Other => {}
         }
     }
@@ -186,6 +189,21 @@ pub(crate) fn start_page(
                 around it. Or remove `start.{target}` from rahti.native.json to open on /."
         ),
     ))
+}
+
+/// Whether the Android package receives push, and what it would take.
+pub(crate) fn push(project: &Project, config: &NativeConfig) -> Finding {
+    let native = project.native_dir();
+    if let Some(problem) = crate::android_bridge::push_problem(&native, &config.identifier) {
+        return Finding::missing("android push", problem);
+    }
+    if crate::android_bridge::push_configured(&native) {
+        return Finding::ok("android push", "on, from native/google-services.json");
+    }
+    Finding::ok(
+        "android push",
+        "off. To turn it on: in the Firebase console add an Android app with the package          name of this application, and put its google-services.json in native/",
+    )
 }
 
 /// The framework's mark on an application that is not the framework.

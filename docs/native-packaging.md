@@ -671,6 +671,9 @@ is an allowlist, and this is all of it:
 | `notification_permission` | `notification-permission` | Whether notifications are allowed: `granted`, `denied` or `prompt`. Asks the user when told to. |
 | `notify` | `notify` | Posts a notification, asking for the permission the first time. |
 | `haptic` | `haptic` | A short vibration that answers a touch. Android only. |
+| `toast` | `toast` | A line of text over the application that goes away by itself. Android only. |
+| `share` | `share` | Opens the system share sheet with text, a link, or both. Android only. |
+| `push_token` | `push-token` | This installation's push token, for the application's server to send to. Android only, and needs `native/google-services.json`. |
 
 Nothing runs a program. Nothing reads a path the page names — `choose_file`
 returns what a *human* selected, and that difference is the security model.
@@ -743,6 +746,8 @@ with no key, no account and nothing to install.
 | `invoke("notification_permission", …)` | `{ request? }` | `"granted"`, `"denied"` or `"prompt"` | `Notification.permission` |
 | `invoke("notify", …)` | `{ title, body? }` | `true` when it was posted, `false` when the user has not allowed it | `new Notification(title, { body })` |
 | `invoke("haptic", …)` | `{ kind? }`: `light`, `medium`, `heavy`, `success`, `warning`, `error`, `selection` | nothing | `navigator.vibrate(10)` |
+| `invoke("toast", …)` | `{ message, long? }` | nothing | the application's own toast component |
+| `invoke("share", …)` | `{ text?, url?, title? }`, at least one of `text` and `url` | nothing: where it went is the person's business | `navigator.share({ text, url })` |
 
 ```javascript
 const native = window.rahtiNative;
@@ -770,11 +775,18 @@ async function orderReady(order) {
   Android stops asking once it has been. `notification_permission` with `request: true`
   asks at a moment the page chooses instead, such as when somebody turns
   reminders on.
-- **`haptic` is offered on Android only.** `has("haptic")` is `false` in a
-  Windows package, and the page does nothing.
+- **`haptic`, `toast` and `share` are offered on Android only.** `has(...)`
+  is `false` for each in a Windows package, and the page takes its fallback.
+- **`share` takes a link `open_external` would take**: `http`, `https` or
+  `mailto`. Anything else is refused, and the page is never told which
+  application the person chose.
+- **A notification's small icon is a bell.** Android draws that icon as a
+  silhouette, so the launcher icon would come out as a filled square. Put your
+  own at `native/icons/android/drawable/rahti_notification.xml` (a vector) or
+  `.png` (white on transparent) and the bell is not written.
 - **These are posted by the device while the application runs.** A message
-  from a server to an application that is closed is push, which needs an
-  account with a push service and is not part of this.
+  from a server to an application that is closed is push: see "Push
+  notifications on Android".
 
 They are safe for a page that has been compromised in the way the rest of the
 allowlist is: the text is the page's and may mislead, so nothing acts on what
@@ -785,6 +797,52 @@ none of their own commands.
 What is deliberately not here, because a web page already has it: copying to the clipboard (`navigator.clipboard.writeText`),
 whether the device is online (`navigator.onLine`), and choosing a file to
 upload (`<input type="file">`).
+
+### Push notifications on Android
+
+Push is the one thing here that needs an account, because a message to a
+closed application travels through Google's service. So it is off until the
+project has the one file that account gives it, and on from the build after:
+
+1. In the Firebase console, add an Android application whose package name is
+   the `identifier` in `rahti.native.json`, and download its
+   `google-services.json`.
+2. Put it at `native/google-services.json`.
+3. Build. Nothing else is configured, and nothing is installed by hand.
+
+The build then adds the Google services Gradle plugin and Firebase Messaging
+to the generated project, and takes them out again when the file is removed.
+`cargo rahti native doctor` reports `android push` as on or off, and names a
+file whose package name is not this application's before Gradle does.
+
+```javascript
+const native = window.rahtiNative;
+
+async function turnRemindersOn() {
+  if (!native || !native.has("push-token")) return;
+  const allowed = await native.invoke("notification_permission", { request: true });
+  if (allowed !== "granted") return;
+  const token = await native.invoke("push_token");
+  await pp.rpc("save_push_token", { token });
+}
+```
+
+- **`push_token` returns this installation's token**, a string the
+  application's server keeps beside the user and sends to. It changes when
+  the application is reinstalled or its data is cleared, so save it on each
+  sign-in rather than once.
+- **Without the file it is an error that says so**, not a missing command, so
+  a page that calls it catches the rejection.
+- **A message with a `notification` part is shown by Android itself** while
+  the application is closed or in the background, under the bell above.
+  Sending is the server's half: it is a request to Firebase Cloud Messaging's
+  HTTP API with a service-account credential, which belongs in the server's
+  environment and never in `native/`.
+- **`google-services.json` identifies the Firebase project and is not a
+  signing secret.** It is your file, this tool never writes it, and whether
+  it is committed is your decision.
+- **It is not offered to an `android.remote` hosted page**, which is granted
+  no command at all.
 
 ### Pull to refresh
 
@@ -959,7 +1017,8 @@ destroy the process without giving anything a chance to run.
 
 Dialogs and notifications posted by the device are included: see "What the
 user is shown natively". Background services, exact alarms, home-screen
-widgets, biometrics, push notifications from a server, system tray, global
+widgets, biometrics, sending a push message (receiving one is in "Push
+notifications on Android"), system tray, global
 shortcuts, registry access and Windows Hello are **not** included and are not
 automatic. Each needs an optional Tauri plugin
 or platform code, added to `native/` — which is yours — and each is a native

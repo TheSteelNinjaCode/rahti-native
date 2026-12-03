@@ -21,6 +21,7 @@
 //! change to a global rustup configuration. `doctor` says what is missing and
 //! prints the command to run; the person whose machine it is runs it.
 
+mod android_bridge;
 mod args;
 mod devices;
 mod doctor;

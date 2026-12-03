@@ -591,7 +591,9 @@ pub fn run() {{
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init());
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(tauri_plugin_haptics::init());
+    let builder = builder
+        .plugin(tauri_plugin_haptics::init())
+        .plugin(android_bridge());
 
     builder
         .invoke_handler(tauri::generate_handler![
@@ -604,7 +606,10 @@ pub fn run() {{
             confirm,
             notification_permission,
             notify,
-            haptic
+            haptic,
+            toast,
+            share,
+            push_token
         ])
         .setup(|app| {{
             #[cfg(target_os = "android")]
@@ -1016,6 +1021,12 @@ async fn notify(app: tauri::AppHandle, title: String, body: Option<String>) -> R
     if let Some(body) = &body {{
         notification = notification.body(rahti_native::notification_text(body));
     }}
+    // Android draws the status-bar icon as a silhouette, so it is a drawable
+    // of its own and not the launcher icon. `cargo rahti native` writes it.
+    #[cfg(target_os = "android")]
+    {{
+        notification = notification.icon("rahti_notification");
+    }}
     notification.show().map_err(describe)?;
     Ok(true)
 }}
@@ -1048,6 +1059,115 @@ fn haptic(app: tauri::AppHandle, kind: Option<String>) -> Result<(), String> {{
         let _ = (app, kind);
         Err("this device has no haptics".to_string())
     }}
+}}
+
+// What only Android's own code can do. `RahtiBridge.kt` is written beside
+// `MainActivity.kt` by `cargo rahti native` on every Android build; these
+// commands are its only caller, and the bridge offers them on Android only.
+
+/// The handle of `RahtiBridge`, the Kotlin half of the commands below.
+#[cfg(target_os = "android")]
+struct AndroidBridge(tauri::plugin::PluginHandle<tauri::Wry>);
+
+#[cfg(target_os = "android")]
+fn android_bridge() -> tauri::plugin::TauriPlugin<tauri::Wry> {{
+    tauri::plugin::Builder::new("rahti-bridge")
+        .setup(|app, api| {{
+            let handle = api.register_android_plugin(IDENTIFIER, "RahtiBridge")?;
+            app.manage(AndroidBridge(handle));
+            Ok(())
+        }})
+        .build()
+}}
+
+/// Ask `RahtiBridge` for something, on Android. Anywhere else there is no
+/// such thing to ask.
+fn ask_android<T, R>(app: &tauri::AppHandle, command: &str, payload: T) -> Result<R, String>
+where
+    T: serde::Serialize,
+    R: serde::de::DeserializeOwned,
+{{
+    #[cfg(target_os = "android")]
+    {{
+        let bridge = app
+            .try_state::<AndroidBridge>()
+            .ok_or("the Android bridge is not installed")?;
+        bridge.0.run_mobile_plugin::<R>(command, payload).map_err(describe)
+    }}
+    #[cfg(not(target_os = "android"))]
+    {{
+        let _ = (app, payload);
+        Err(format!("`{{command}}` is an Android command"))
+    }}
+}}
+
+#[derive(serde::Serialize)]
+struct ToastPayload {{
+    message: String,
+    long: bool,
+}}
+
+/// A line of text over the application that goes away by itself.
+#[tauri::command]
+fn toast(app: tauri::AppHandle, message: String, long: Option<bool>) -> Result<(), String> {{
+    let message = rahti_native::notification_text(&message);
+    if message.is_empty() {{
+        return Err("a toast needs a message".to_string());
+    }}
+    ask_android(
+        &app,
+        "toast",
+        ToastPayload {{
+            message,
+            long: long.unwrap_or(false),
+        }},
+    )
+}}
+
+#[derive(serde::Serialize)]
+struct SharePayload {{
+    text: String,
+    title: Option<String>,
+}}
+
+/// Open the system share sheet with text, a link, or both.
+///
+/// The person picks where it goes, and the page is not told. The link has to
+/// be `http`, `https` or `mailto`, as for `open_external`.
+#[tauri::command]
+fn share(
+    app: tauri::AppHandle,
+    text: Option<String>,
+    url: Option<String>,
+    title: Option<String>,
+) -> Result<(), String> {{
+    let Some(text) = rahti_native::share_text(text.as_deref(), url.as_deref()) else {{
+        return Err("there is nothing this application will share in that".to_string());
+    }};
+    ask_android(
+        &app,
+        "share",
+        SharePayload {{
+            text,
+            title: title.as_deref().map(rahti_native::title_text),
+        }},
+    )
+}}
+
+#[derive(serde::Deserialize)]
+struct PushToken {{
+    token: String,
+}}
+
+/// This installation's push token, for the application's server to keep and
+/// send to.
+///
+/// Push is on when the project has `native/google-services.json`, the file
+/// the Firebase console gives an Android application. Without it this is an
+/// error that says so.
+#[tauri::command]
+async fn push_token(app: tauri::AppHandle) -> Result<String, String> {{
+    ask_android::<_, PushToken>(&app, "pushToken", ()).map(|reply| reply.token)
 }}
 "#,
         identifier = json(&config.identifier),
@@ -1418,6 +1538,9 @@ capability check with a web fallback. `has` takes the hyphenated name,
 | `notification_permission` | `{{ request? }}` | `"granted"`, `"denied"`, `"prompt"` | `Notification.permission` |
 | `notify` | `{{ title, body? }}` | `true` when posted | `new Notification(title, {{ body }})` |
 | `haptic` (Android) | `{{ kind? }}` | | `navigator.vibrate(10)` |
+| `toast` (Android) | `{{ message, long? }}` | | your own toast component |
+| `share` (Android) | `{{ text?, url?, title? }}` | | `navigator.share({{ text, url }})` |
+| `push_token` (Android) | | this installation's push token | |
 
 ```javascript
 const native = window.rahtiNative;
@@ -1428,9 +1551,31 @@ const sure = native && native.has("confirm")
 
 Dialogs and notifications are the operating system's own and need no setup:
 no key, no account, nothing to install. `notify` asks for the permission the
-first time it is called, so call it when there is something to say. It is
-posted by the device while the application runs; a message from a server to a
-closed application is push, which is not part of this.
+first time it is called, so call it when there is something to say. Its small
+icon on Android is a bell; put your own silhouette at
+`icons/android/drawable/rahti_notification.xml` (or `.png`) to replace it.
+
+## Push notifications on Android
+
+Push is off until this directory has `google-services.json`, the file the
+Firebase console gives an Android application whose package name is the
+`identifier` in `rahti.native.json`. Put it here, at
+`native/google-services.json`, and build: the build wires Firebase Messaging
+in, and takes it out again when the file is removed. `doctor` reports
+`android push` as on or off.
+
+```javascript
+const allowed = await native.invoke("notification_permission", {{ request: true }});
+if (allowed === "granted") {{
+  const token = await native.invoke("push_token");
+  await pp.rpc("save_push_token", {{ token }});
+}}
+```
+
+The token is what the application's server sends to, through Firebase Cloud
+Messaging's HTTP API with a service-account credential kept in the server's
+environment, never in this directory. Without the file, `push_token` is
+rejected with a message that says the file is missing.
 
 Copying to the clipboard, online state and file uploads have no command,
 because `navigator.clipboard`, `navigator.onLine` and `<input type="file">`

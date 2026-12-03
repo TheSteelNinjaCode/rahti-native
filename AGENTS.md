@@ -31,6 +31,7 @@ is a rule users read.
 | `doctor.rs` | Prerequisite checks, `--json`, and where the SDK, NDK, JDK, `adb` and `cargo tauri` are found. |
 | `run.rs` | `dev` and `build`: the Android patches (with `launch_screen.rs`, `downloads.rs`), signing, the build's environment, and copying packages to `native/packages/`. |
 | `progress.rs` | `build.json` and `build.log` while a build runs, the concurrent-build guard, `status`, and the piped child output. |
+| `android_bridge.rs` | `RahtiBridge.kt` (toast, share, push token), the notification icon, and push's Gradle wiring. |
 | `devices.rs` | `devices`, `emulator`, and turning `--device` (serial, AVD or `emulator`) into a ready serial. |
 | `release_key.rs` | The machine's own Android release key, outside the project. |
 | `icons.rs` | `icon`. |
@@ -69,12 +70,17 @@ Tests live in `src/tests/`, one file per module.
    `window.rahtiNative.invoke("<command>")` (underscores); `pp.native` is
    attached too but a reactive block cannot see it, so nothing documents it.
    What the user is shown the operating system's way — `alert`, `confirm`,
-   `notify`, `notification_permission`, `haptic` — is on the list by default
-   and needs no key. Their text is the page's, so it is cut by
+   `notify`, `notification_permission`, `haptic`, `toast`, `share` — is on the
+   list by default and needs no key. Their text is the page's, so it is cut by
    `rahti_native::dialog_text` and its siblings and nothing acts on it; the
    plugins behind them are called from the shell's Rust and granted to no
    page. A command one platform lacks sets `only`, and the bridge does not
-   offer it elsewhere. What a web page already does in a WebView (clipboard,
+   offer it elsewhere. What Tauri has no plugin for on Android (`toast`,
+   `share`, `push_token`) goes through `RahtiBridge.kt`, a Tauri Android
+   plugin `android_bridge.rs` writes and the shell registers by name; a
+   fourth place for those. `push_token` is the one that needs an account, so
+   it is on only when `native/google-services.json` exists, a file the user
+   places and this tool never writes. What a web page already does in a WebView (clipboard,
    online state, a file input) gets no command.
 8. `native/` in a user's project is **theirs**. `init` records a hash per
    generated file, regenerates one whose hash still matches, and leaves an
@@ -100,7 +106,7 @@ Tests live in `src/tests/`, one file per module.
     entries and Tauri reports their directory as the URI `asset://localhost/`,
     which no file server can open — serving them from `resource_dir()` 404s
     every asset on every device.
-12. Android needs seven patches applied to the Tauri-generated project on
+12. Android needs eight patches applied to the Tauri-generated project on
     **every** build, because `gen/android` is regenerated rather than reviewed:
     the loopback network-security configuration, the launcher icons from
     `native/icons/android` (the template's own otherwise win), the release
@@ -109,8 +115,11 @@ Tests live in `src/tests/`, one file per module.
     `MainActivity.kt` (edge-to-edge otherwise puts the page under the status
     bar, where it cannot be tapped), the launch screen (`launch_screen.rs`:
     a launch is otherwise a white window, then a blank WebView, then the
-    page), and downloads (`downloads.rs`: a WebView drops a download it has
-    no listener for). All are idempotent and all refuse to guess at a project
+    page), downloads (`downloads.rs`: a WebView drops a download it has
+    no listener for), and the bridge (`android_bridge.rs`: `RahtiBridge.kt`,
+    the notification's silhouette icon, and the Firebase Gradle wiring when
+    `native/google-services.json` is there, removed when it is not). All are
+    idempotent and all refuse to guess at a project
     shape they do not recognise. The launch screen is the one with a switch,
     `android.splash.enabled`, and turning it off removes what it installed.
     Kotlin these patches need goes in a file of this tool's own beside
