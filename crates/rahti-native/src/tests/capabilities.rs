@@ -214,3 +214,38 @@ fn a_share_carries_text_and_only_a_link_that_goes_somewhere_else() {
         assert_eq!(share_text(Some("see"), Some(bad)), None, "{bad}");
     }
 }
+
+/// The development server's simulated bridge (`?rahti-native=android`) keeps
+/// a copy of this allowlist, because `rahti` cannot depend on this crate. Its
+/// `has(...)` answers from that copy, so the two have to be the same list.
+///
+/// Read from the `rahti` checkout this workspace's `rahti` dev-dependency
+/// already points at.
+#[test]
+fn the_development_simulator_offers_exactly_this_allowlist() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../rahti/crates/rahti/src/dev.rs");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} is the simulator's list: {error}", path.display()));
+    let start = source
+        .find("const NATIVE_COMMANDS")
+        .expect("rahti's dev.rs declares NATIVE_COMMANDS");
+    let block = &source[start..];
+    let block = &block[..block.find("];").expect("the list ends")];
+
+    let simulated: Vec<(String, String, Option<String>)> = block
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("(\""))
+        .map(|line| {
+            let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+            let only = line.contains("Some(").then(|| quoted[2].to_string());
+            (quoted[0].to_string(), quoted[1].to_string(), only)
+        })
+        .collect();
+    let real: Vec<(String, String, Option<String>)> = commands()
+        .iter()
+        .map(|c| (c.name.into(), c.capability.into(), c.only.map(Into::into)))
+        .collect();
+    assert_eq!(simulated, real);
+}
