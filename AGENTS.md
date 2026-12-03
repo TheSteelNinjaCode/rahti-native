@@ -12,6 +12,14 @@ Read `docs/native-packaging.md` before changing behaviour. It is the canonical
 account and it also ships into scaffolded applications, so a rule stated there
 is a rule users read.
 
+When a problem crosses into the framework, PulsePoint or Rahti UI, read
+`docs/agents/ecosystem.md`: where each sibling checkout is, who owns which
+behaviour, the shell-to-framework startup contract, and a symptom table. It is
+**development only** — a map of this machine's checkouts for agents and
+maintainers, never shipped, never copied into the framework's docs or an
+application, and never something a packaged application depends on. Where it
+disagrees with `native-packaging.md` or the code, it is the one to correct.
+
 ## The two crates
 
 - `crates/rahti-native/` — the platform-neutral runtime. Packaged paths, the
@@ -172,13 +180,21 @@ Tests live in `src/tests/`, one file per module.
 
 ## What lives in the framework, not here
 
-`initialize_application` and its `StartupError`, `rahti::begin_shutdown`, the
-`dev-watch` feature, and the `cargo rahti native` delegation in `cargo-rahti`
+`initialize_application` and its `StartupError`, `rahti::begin_shutdown`,
+`rahti::jobs::finish_shutdown`, the `dev-watch` feature, the `cargo rahti
+native` delegation and `cargo rahti generate native-routes` in `cargo-rahti`
 are all in the `rahti-dev` workspace. The generated shell calls them through
 the application's `pub use rahti` re-export; `rahti-native` must not link its
 own production copy, because two framework versions have two shutdown globals.
 A change needed here that belongs there is made there and released with the
-framework.
+framework. The same goes for PulsePoint (`pulsepoint-dev`, whose built bundle
+the framework copies and this repository never patches) and the Rahti UI
+components (`rahti-ui-components`).
+
+Users read `native-packaging.md` through the framework's two hand-kept copies,
+`rahti-dev/docs/conventions/` and `rahti-dev/crates/cargo-rahti/assets/docs/`.
+A change to it here reaches applications only once those are updated and the
+framework is released.
 
 ## Commands
 
