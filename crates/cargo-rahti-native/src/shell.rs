@@ -1577,6 +1577,10 @@ Messaging's HTTP API with a service-account credential kept in the server's
 environment, never in this directory. Without the file, `push_token` is
 rejected with a message that says the file is missing.
 
+Android shows a pushed message while the application is closed or in the
+background. While it is open nothing is shown: tell the page over its own
+socket and call `notify` or `toast` there.
+
 Copying to the clipboard, online state and file uploads have no command,
 because `navigator.clipboard`, `navigator.onLine` and `<input type="file">`
 are a web page's already.

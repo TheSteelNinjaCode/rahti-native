@@ -834,7 +834,12 @@ async function turnRemindersOn() {
 - **Without the file it is an error that says so**, not a missing command, so
   a page that calls it catches the rejection.
 - **A message with a `notification` part is shown by Android itself** while
-  the application is closed or in the background, under the bell above.
+  the application is closed or in the background, under the bell above, and
+  tapping it opens the application.
+- **While the application is open, a pushed message shows nothing.** That is
+  Firebase's behaviour, and the person is already looking at the
+  application: tell the page over its own socket and call `notify` or `toast`
+  there.
   Sending is the server's half: it is a request to Firebase Cloud Messaging's
   HTTP API with a service-account credential, which belongs in the server's
   environment and never in `native/`.
