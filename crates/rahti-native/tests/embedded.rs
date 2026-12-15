@@ -36,15 +36,27 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 async fn page() -> Html {
     html! {
         <html lang="en">
+            <head>
+                <script type="module" src="/js/main.js"></script>
+            </head>
             <body>
                 <h1>"Embedded"</h1>
-                <p>{message}</p>
-                <script>r##"
-                    const [message] = pp.state("embedded-ready");
-                "##</script>
-                <script type="module" src="/js/main.js"></script>
+                <Ready />
             </body>
         </html>
+    }
+}
+
+/// Client code, so the page has a compiled client registry to serve.
+#[rahti::component]
+fn Ready() -> Html {
+    html! {
+        <p>
+            {message}
+            <script>r##"
+                const [message] = pp.state("embedded-ready");
+            "##</script>
+        </p>
     }
 }
 
