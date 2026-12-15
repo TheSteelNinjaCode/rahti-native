@@ -16,8 +16,12 @@ pub const MARKER: &str = "rahti.config.json";
 pub const NATIVE_CONFIG: &str = "rahti.native.json";
 
 /// The route tree each target's package opens on, when the project has one:
-/// `src/app/desktop/` for Windows, `src/app/android/` for Android.
-pub const START_TREES: &[(&str, &str)] = &[("windows", "/desktop"), ("android", "/android")];
+/// `src/native/desktop/` (`/_native/desktop`) for Windows,
+/// `src/native/android/` (`/_native/android`) for Android.
+pub const START_TREES: &[(&str, &str)] = &[
+    ("windows", "/_native/desktop"),
+    ("android", "/_native/android"),
+];
 
 /// The conventional start path for `target`.
 pub fn start_tree(target: &str) -> Option<&'static str> {
@@ -25,6 +29,21 @@ pub fn start_tree(target: &str) -> Option<&'static str> {
         .iter()
         .find(|(name, _)| *name == target)
         .map(|(_, path)| *path)
+}
+
+/// The `page.rs` path on disk corresponding to a start URL.
+///
+/// `/_native/<target>/...` lives under `src/native/<target>/...`; every other
+/// path lives under `src/app/...`.
+pub fn page_location(path: &str) -> String {
+    let trimmed = path.trim_matches('/');
+    if let Some(rest) = trimmed.strip_prefix("_native/") {
+        format!("src/native/{rest}/page.rs")
+    } else if trimmed.is_empty() {
+        "src/app/page.rs".to_string()
+    } else {
+        format!("src/app/{trimmed}/page.rs")
+    }
 }
 
 /// A Rahti project on disk.
@@ -115,7 +134,8 @@ impl Project {
             .is_ok_and(|source| source.contains("pub async fn initialize_application"))
     }
 
-    /// Whether `src/app` has a page that answers `path`.
+    /// Whether `src/native` (for `/_native/...`) or `src/app` has a page that
+    /// answers `path`.
     ///
     /// Follows the routing convention as far as a directory listing can: a
     /// `(group)` folder adds no segment, and a `[dynamic]` folder answers any
@@ -123,7 +143,14 @@ impl Project {
     /// noticing a package that would open on a 404, not for routing.
     pub fn has_page(&self, path: &str) -> bool {
         let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-        page_under(&self.root.join("src/app"), &segments)
+        if let Some((&"_native", rest)) = segments.split_first() {
+            if rest.is_empty() {
+                return false;
+            }
+            page_under(&self.root.join("src/native"), rest)
+        } else {
+            page_under(&self.root.join("src/app"), &segments)
+        }
     }
 
     /// The project's `AUTH_COOKIE_NAME`, if it has one.

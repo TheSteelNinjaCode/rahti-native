@@ -562,7 +562,7 @@ const LOOPBACK_TOKEN: bool = {loopback_token};
 
 /// The page this package opens on. From `start` in rahti.native.json: the
 /// Android package and the desktop one each have a route tree of their own
-/// under the application's `src/app/`, and `/` is the website's.
+/// under the application's `src/native/`, and `/` is the website's.
 #[cfg(target_os = "android")]
 const START_PATH: &str = {start_android};
 #[cfg(not(target_os = "android"))]
@@ -1411,7 +1411,7 @@ rest, and none of it is rebuilt per application:
 
 | Need | What you write |
 | --- | --- |
-| A phone screen, a desktop screen | A page under `src/app/android/` or `src/app/desktop/` |
+| A phone screen, a desktop screen | A screen under `src/native/android/` or `src/native/desktop/` |
 | Room for the status bar, the cutout and the keyboard | Nothing: every Android build pads the page |
 | A launch screen, downloads, links to other sites | Nothing: `<a download>` and a plain `<a>` work |
 | Pull to refresh | `data-rahti-pull-to-refresh` on the element that scrolls |

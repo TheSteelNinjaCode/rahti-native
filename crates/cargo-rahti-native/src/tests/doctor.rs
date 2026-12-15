@@ -157,7 +157,8 @@ fn a_package_that_would_open_on_a_missing_page_is_told() {
     ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src/app/desktop")).unwrap();
-    std::fs::write(root.join("src/app/desktop/page.rs"), "").unwrap();
+    std::fs::create_dir_all(root.join("src/native/desktop")).unwrap();
+    std::fs::write(root.join("src/native/desktop/page.rs"), "").unwrap();
     let project = Project {
         root: root.clone(),
         package: "my-app".to_string(),
@@ -175,17 +176,25 @@ fn a_package_that_would_open_on_a_missing_page_is_told() {
     // Nothing set: fine, and it says where a tree would go.
     let finding = crate::doctor::start_page(&project, &config, "android").unwrap();
     assert!(finding.state == State::Ok);
-    assert!(finding.advice.contains("src/app/android/page.rs"));
+    assert!(
+        finding.advice.contains("src/native/android/page.rs"),
+        "{}",
+        finding.advice
+    );
 
-    config.start.set("windows", "/desktop");
-    config.start.set("android", "/android");
+    config.start.set("windows", "/_native/desktop");
+    config.start.set("android", "/_native/android");
     let windows = crate::doctor::start_page(&project, &config, "windows").unwrap();
     assert!(windows.state == State::Ok, "{}", windows.advice);
 
     let android = crate::doctor::start_page(&project, &config, "android").unwrap();
     assert!(android.state == State::Warning);
     assert!(android.advice.contains("404"), "{}", android.advice);
-    assert!(android.advice.contains("ROOT_LAYOUT"));
+    assert!(
+        android.advice.contains("src/native/android/page.rs"),
+        "{}",
+        android.advice
+    );
 
     assert!(crate::doctor::start_page(&project, &config, "other").is_none());
     let _ = std::fs::remove_dir_all(root);

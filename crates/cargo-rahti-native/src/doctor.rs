@@ -169,24 +169,27 @@ pub(crate) fn start_page(
     let name = format!("{target} start page");
 
     if path == "/" {
+        let page = crate::project::page_location(tree);
         return Some(Finding::ok(
             name,
             format!(
-                "opens on /, the website's pages. For screens of its own: write                  src/app{tree}/page.rs and run `cargo rahti native init` (native/README.md)"
+                "opens on /, the website's pages. For screens of its own: write \
+                 {page} (or run `cargo rahti generate native-routes`) and run \
+                 `cargo rahti native init` (native/README.md)"
             ),
         ));
     }
     if project.has_page(path) {
         return Some(Finding::ok(name, format!("opens on {path}")));
     }
+    let page = crate::project::page_location(path);
     Some(Finding::warning(
         name,
         format!(
-            "`start.{target}` is `{path}`, and src/app{path}/page.rs is not there, so the
-                package would open on a 404.
-                Fix: write src/app{path}/page.rs, with a layout.rs beside it that declares
-                `pub const ROOT_LAYOUT: bool = true;` so the website's layout is not wrapped
-                around it. Or remove `start.{target}` from rahti.native.json to open on /."
+            "`start.{target}` is `{path}`, and {page} is not there, so the \
+             package would open on a 404. \
+             Fix: write {page} (with a layout.rs beside it), or remove \
+             `start.{target}` from rahti.native.json to open on /."
         ),
     ))
 }

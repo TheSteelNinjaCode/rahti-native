@@ -104,17 +104,17 @@ pub fn json() -> String {
     "start": {{
       "type": "object",
       "additionalProperties": false,
-      "description": "The page each package opens on. A phone and a desktop are different products of one application, so each gets a route tree of its own under `src/app/` with its own root layout, and the website keeps `/`. A target with no entry opens on `/`. `init` fills an entry in when its tree exists.",
+      "description": "The page each package opens on. A phone and a desktop are different products of one application, so each gets a route tree of its own under `src/native/` with its own root layout, and the website keeps `src/app/` (so `/android` and `/desktop` stay free). A target with no entry opens on `/`. `init` fills an entry in when its tree exists.",
       "properties": {{
         "windows": {{
           "type": "string",
           "pattern": "^/([A-Za-z0-9._~-]+/?)*$",
-          "description": "Where the Windows package opens: `/desktop`, for `src/app/desktop/`."
+          "description": "Where the Windows package opens: `/_native/desktop`, for `src/native/desktop/`."
         }},
         "android": {{
           "type": "string",
           "pattern": "^/([A-Za-z0-9._~-]+/?)*$",
-          "description": "Where the Android package opens: `/android`, for `src/app/android/`. With `android.remote`, the hosted address is opened at this path."
+          "description": "Where the Android package opens: `/_native/android`, for `src/native/android/`. With `android.remote`, the hosted address is opened at this path."
         }}
       }}
     }},

@@ -758,22 +758,29 @@ fn a_package_opens_on_the_home_page_until_its_tree_exists() {
 #[test]
 fn a_tree_that_exists_is_where_its_package_opens() {
     let fixture = Fixture::new();
-    crate::init::run(&fixture.project(), &first_run()).unwrap();
-
-    // Written afterwards, by a person or an agent. The next `init` wires it.
+    // Website routes named `/android` or `/desktop` under `src/app/` must not
+    // be hijacked as native start trees.
     page(&fixture, "src/app/android");
-    page(&fixture, "src/app/(native)/desktop");
+    page(&fixture, "src/app/desktop");
+    crate::init::run(&fixture.project(), &first_run()).unwrap();
+    assert_eq!(fixture.config().start_path("android"), "/");
+    assert_eq!(fixture.config().start_path("windows"), "/");
+
+    // Written afterwards under `src/native/`, by a person or an agent. The
+    // next `init` wires each target to its native tree.
+    page(&fixture, "src/native/android");
+    page(&fixture, "src/native/(win)/desktop");
     crate::init::run(&fixture.project(), &Init::default()).unwrap();
 
     let config = fixture.config();
-    assert_eq!(config.start_path("android"), "/android");
-    assert_eq!(config.start_path("windows"), "/desktop");
+    assert_eq!(config.start_path("android"), "/_native/android");
+    assert_eq!(config.start_path("windows"), "/_native/desktop");
 
     let lib = fixture.read("native/src/lib.rs");
     assert!(
         lib.contains(
-            "#[cfg(target_os = \"android\")]\nconst START_PATH: &str = \"/android\";\n\
-             #[cfg(not(target_os = \"android\"))]\nconst START_PATH: &str = \"/desktop\";"
+            "#[cfg(target_os = \"android\")]\nconst START_PATH: &str = \"/_native/android\";\n\
+             #[cfg(not(target_os = \"android\"))]\nconst START_PATH: &str = \"/_native/desktop\";"
         ),
         "{lib}"
     );
@@ -782,7 +789,7 @@ fn a_tree_that_exists_is_where_its_package_opens() {
 #[test]
 fn a_start_somebody_chose_is_not_replaced() {
     let fixture = Fixture::new();
-    page(&fixture, "src/app/android");
+    page(&fixture, "src/native/android");
     crate::init::run(&fixture.project(), &first_run()).unwrap();
 
     let mut config = fixture.config();

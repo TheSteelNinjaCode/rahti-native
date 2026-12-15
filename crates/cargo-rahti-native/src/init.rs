@@ -173,7 +173,8 @@ fn build_config(
             && project.has_page(tree)
         {
             config.start.set(&target, tree);
-            println!("  start.{target} is {tree} — src/app{tree}/ has a page");
+            let page = crate::project::page_location(tree);
+            println!("  start.{target} is {tree} — {page} exists");
         }
     }
 

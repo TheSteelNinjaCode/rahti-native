@@ -209,11 +209,33 @@ fn a_project_with_no_routes_has_no_page() {
 }
 
 #[test]
+fn native_tree_pages_are_found_under_src_native_without_colliding_with_app() {
+    let (project, root) = routes("native-tree", &["android"]);
+    let native_android = root.join("src/native/android");
+    std::fs::create_dir_all(&native_android).unwrap();
+    std::fs::write(native_android.join("page.rs"), "").unwrap();
+
+    // Website `/android` and native `/_native/android` resolve to their own trees.
+    assert!(project.has_page("/android"));
+    assert!(project.has_page("/_native/android"));
+    assert!(!project.has_page("/_native/desktop"));
+    assert!(!project.has_page("/_native"));
+
+    assert_eq!(
+        page_location("/_native/android"),
+        "src/native/android/page.rs"
+    );
+    assert_eq!(page_location("/android"), "src/app/android/page.rs");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn each_target_has_a_conventional_tree() {
     for target in rahti_native::TARGETS {
         assert!(start_tree(target).is_some(), "{target}");
     }
-    assert_eq!(start_tree("windows"), Some("/desktop"));
-    assert_eq!(start_tree("android"), Some("/android"));
+    assert_eq!(start_tree("windows"), Some("/_native/desktop"));
+    assert_eq!(start_tree("android"), Some("/_native/android"));
     assert_eq!(start_tree("ios"), None);
 }
