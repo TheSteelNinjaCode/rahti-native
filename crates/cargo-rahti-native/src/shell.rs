@@ -791,9 +791,9 @@ fn open_dev_server(app: &tauri::AppHandle, server: &str) -> Result<(), Box<dyn s
     while std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err() {{
         if std::time::Instant::now() > deadline {{
             return Err(format!(
-                "the development server at {{server}} does not answer. Start it, and \
-                 forward its port to this device, with: cargo rahti native dev --target \
-                 android --detach"
+                "the development server at {{server}} does not answer. Start it with: \
+                 cargo rahti native dev --target {{}} --detach",
+                Platform::current().name()
             )
             .into());
         }}
@@ -807,14 +807,19 @@ fn open_dev_server(app: &tauri::AppHandle, server: &str) -> Result<(), Box<dyn s
 
 /// The page `cargo rahti native open <path>` asked this launch to start on.
 ///
-/// It leaves the path in a file in this application's own storage, which
-/// only `run-as` on a debuggable package can write, and restarts it. Read
-/// once and removed, so the launch after it is on `START_PATH` again.
+/// On Android it leaves the path in a file in this application's own
+/// storage, which only `run-as` on a debuggable package can write; on the
+/// development machine, in `native/.rahti/dev-open` of the checkout this
+/// shell was built from. Then it restarts the shell. Read once and removed,
+/// so the launch after it is on `START_PATH` again.
 #[cfg(debug_assertions)]
 fn dev_open_path() -> Option<String> {{
+    #[cfg(target_os = "android")]
     let file = std::path::Path::new("/data/data")
         .join(IDENTIFIER)
         .join("rahti-dev-open");
+    #[cfg(not(target_os = "android"))]
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".rahti/dev-open");
     let path = std::fs::read_to_string(&file).ok()?;
     let _ = std::fs::remove_file(&file);
     let path = path.trim();
@@ -1469,10 +1474,10 @@ const GITIGNORE: &str = r#"# Build output.
 /dist/.vite
 
 # What `cargo rahti native` records: build.json and build.log for the current
-# or last build, emulator.log, the Android `dev` session (dev.json,
-# dev-start.log, dev-server.url), screenshots/ and device.log, and the development log a Windows `dev` run
-# writes here (its working directory). Never commit it and never ship it: it carries
-# rendered values, error messages and URLs.
+# or last build, emulator.log, the `dev` sessions (dev.json, dev-start.log,
+# dev-server.url, dev-open), screenshots/, device.log and window.log. Never
+# commit it and never ship it: it carries rendered values, error messages and
+# URLs.
 /.rahti
 
 # Built packages, copied here by `cargo rahti native build`. The directory also
@@ -1524,7 +1529,9 @@ rest, and none of it is rebuilt per application:
 | `AUTH_SECRET`, the database path, uploads, `public/` | Nothing: never set a secret or write beside the executable |
 | The Content-Security-Policy | Nothing: never add `'unsafe-inline'` or `'unsafe-eval'` to `script-src` |
 | Signing a test build, an icon at every size | Nothing, and `cargo rahti native icon <image>` |
-| Seeing each edit on a device | `cargo rahti native dev --target android --detach`, then `cargo rahti restart` after an edit |
+| Seeing each edit on a device or in the window | `cargo rahti native dev --target android --detach` (or `--target windows`), then `cargo rahti restart` after an edit |
+| Looking at it without a screen | `cargo rahti native screenshot`, `open <path>`, `logs` |
+| A machine with no device or emulator | Nothing is installed for you: `cargo rahti native devices` says how to get one, and a browser at phone size with `?rahti-native=android` shows the same pages |
 | Knowing the package works on a device | `cargo rahti native build --target android --debug --device emulator` |
 
 The origin is new on every launch, so `localStorage` starts empty each time:
@@ -1594,33 +1601,42 @@ Back that folder up: every update has to be signed with the key that signed the
 first install. `cargo rahti native build --target android --debug` signs with
 Android's debug key, which is what testing wants.
 
-## Working on it: the device follows the server
+## Working on it: the device or the window follows the server
 
 ```text
-cargo rahti native dev --target android --detach     once: server, port, shell
+cargo rahti native dev --target android --detach     once: server, port, shell on the device
+cargo rahti native dev --target windows --detach     once: server, shell, the window
 # edit
-cargo rahti restart                                  apply it; the device follows
-cargo rahti status                                   what the device's page reported
-cargo rahti native screenshot                        the screen, as a PNG in .rahti/screenshots/
-cargo rahti native open android/settings             restart on another page
-cargo rahti native logs                              Android's log and crashes, in .rahti/device.log
-cargo rahti native status --json                     `dev.ready`, or `dev.next`
+cargo rahti restart                                  apply it; the device or window follows
+cargo rahti status                                   what its page reported
+cargo rahti native screenshot                        a PNG in .rahti/screenshots/
+cargo rahti native open _native/android/settings     restart on another page
+cargo rahti native logs                              Android's log and crashes, or the window's output
+cargo rahti native status --json                     `dev.<target>.ready`, or `.next`
 ```
 
-`dev` runs the application on this machine and has the device open it through
-`adb reverse`, so a save never rebuilds the package: markup is applied at
-once, a stylesheet is swapped, and Rust replaces the server here. The bridge
-is the real one. Without `--detach` it stays and runs `cargo rahti dev`, which
-applies each save itself. `--device <serial|avd|emulator>` names the device;
-without it, the only attached one or the emulator.
+`dev` runs the application on this machine and has a debug shell open it: on
+the device through `adb reverse`, or in the package's window. A save never
+rebuilds a package: markup is applied at once, a stylesheet is swapped, and
+Rust replaces the server here. The bridge is the real one. Without `--detach`
+it stays and runs `cargo rahti dev`, which applies each save itself.
+`--device <serial|avd|emulator>` names the Android device; without it, the
+only attached one or the emulator.
+
+`screenshot`, `open` and `logs` mean whichever `dev` has a session for; with a
+device and a window both, add `--target android` or `--target windows`. Write
+`open`'s path without a leading slash in Git Bash, which rewrites one; `open`
+alone is the start page.
 
 The shell is rebuilt only when this directory or `rahti.native.json` changes.
-With no device and no emulator, work in a browser at phone size with
-`?rahti-native=android` on the address: same pages, a simulated bridge.
+With no device and no emulator, `dev` says how to get one and installs
+nothing; meanwhile work in a browser at phone size with
+`?rahti-native=android` on the address, or `cargo rahti status --visit <path>
+--screenshot --viewport 400x850`: same pages, a simulated bridge.
 
-This is not the package: the database is this machine's, `localStorage`
-survives a launch, and nothing was compiled for Android. Prove the package
-with the build below, which also ends the `dev` session.
+This is not the package: the data is this machine's, `localStorage` survives
+a launch, and nothing was compiled for Android or bundled for Windows. Prove
+the package with a build below; an Android one also ends that `dev` session.
 
 ## Building, and where the packages go
 

@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use rahti_native::{NativeConfig, NativeError};
+use rahti_native::{NativeConfig, NativeError, Platform};
 
 use crate::args::{Logs, Open, Screenshot};
 use crate::devices;
@@ -23,6 +23,38 @@ use crate::project::Project;
 
 /// What the generated shell has to contain to be sent to a page.
 const OPEN_MARKER: &str = "rahti-dev-open";
+
+/// Whether a command means the device or the window.
+///
+/// The one named; a device, when one is named; otherwise whichever `dev` has
+/// a session for. With both, the question is asked back: a picture of the
+/// wrong one is worse than a sentence.
+fn target_of(
+    project: &Project,
+    named: Option<Platform>,
+    device: Option<&str>,
+) -> Result<Platform, NativeError> {
+    if let Some(target) = named {
+        return Ok(target);
+    }
+    if device.is_some() {
+        return Ok(Platform::Android);
+    }
+    pick_target(&crate::dev::sessions(project))
+        .map_err(|why| NativeError::new("dev", why.to_string()))
+}
+
+pub(crate) fn pick_target(sessions: &[Platform]) -> Result<Platform, &'static str> {
+    match sessions {
+        [only] => Ok(*only),
+        // No session: a device may still be attached, running a package.
+        [] => Ok(Platform::Android),
+        _ => Err(
+            "`dev` has a session on a device and one in a window. Say which: `--target android` \
+             or `--target windows`.",
+        ),
+    }
+}
 
 /// Which device a command means: the one named, the one `dev` is using, or
 /// the only one attached.
@@ -105,6 +137,9 @@ pub(crate) fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 
 /// `cargo rahti native screenshot`: what the device's screen shows, as a PNG.
 pub fn screenshot(project: &Project, args: &Screenshot) -> Result<(), NativeError> {
+    if target_of(project, args.target, args.device.as_deref())? == Platform::Windows {
+        return crate::window::screenshot(project, args.json);
+    }
     let serial = device(project, args.device.as_deref())?;
     let output = adb(&serial, &["exec-out", "screencap", "-p"])?;
     let Some((width, height)) = png_size(&output.stdout) else {
@@ -146,7 +181,7 @@ pub fn screenshot(project: &Project, args: &Screenshot) -> Result<(), NativeErro
 /// A path a device can be sent to: inside the application, and made only of
 /// characters that mean nothing to the shell that carries it there.
 ///
-/// `android/settings` is taken as `/android/settings`. Git Bash on Windows
+/// `_native/android/settings` is taken as `/_native/android/settings`. Git Bash on Windows
 /// rewrites an argument that begins with `/` into a Windows path before this
 /// tool sees it, so the form without the slash is the one that survives every
 /// shell.
@@ -157,7 +192,7 @@ pub(crate) fn open_path(given: &str) -> Result<String, String> {
         let rewritten = first.len() == 2 && first.ends_with(':');
         return Err(format!(
             "`{given}` is not a page of this application. `open` takes a path, for example \
-             `android/settings`.{}",
+             `_native/android/settings`.{}",
             if rewritten {
                 "\n  It looks like a path this shell rewrote: Git Bash turns a leading `/` into \
                  a Windows path. Write it without the leading slash."
@@ -182,11 +217,22 @@ pub(crate) fn open_path(given: &str) -> Result<String, String> {
 /// and `run-as` is what writes there: it works for a debuggable package and
 /// for no other, which is the same line `dev` draws.
 pub fn open(project: &Project, config: &NativeConfig, args: &Open) -> Result<(), NativeError> {
-    let path = open_path(&args.path).map_err(|why| NativeError::new("open", why))?;
+    let target = target_of(project, args.target, args.device.as_deref())?;
+    // No path is the page the package starts on, which is also the one way
+    // to say `/` in a shell that rewrites a leading slash.
+    let path = match &args.path {
+        Some(path) => open_path(path).map_err(|why| NativeError::new("open", why))?,
+        None => config.start_path(target.name()).to_string(),
+    };
     let path = path.as_str();
+    if target == Platform::Windows {
+        return crate::window::open(project, path);
+    }
     let serial = device(project, args.device.as_deref())?;
 
-    let Some(session) = crate::dev::status(project).filter(|s| s["serial"] == serial.as_str())
+    let Some(session) = crate::dev::status(project)
+        .map(|sessions| sessions["android"].clone())
+        .filter(|session| session["serial"] == serial.as_str())
     else {
         return Err(NativeError::new(
             "open",
@@ -225,6 +271,7 @@ pub fn open(project: &Project, config: &NativeConfig, args: &Open) -> Result<(),
     crate::run::adb_on(&serial, "stop", &["shell", "am", "force-stop", identifier])?;
     let activity = format!("{identifier}/.MainActivity");
     crate::run::adb_on(&serial, "start", &["shell", "am", "start", "-n", &activity])?;
+    crate::dev::wait_until_running(&serial, identifier);
 
     println!(
         "  {serial} opens {}{path}",
@@ -278,6 +325,9 @@ pub(crate) fn crashes_of<'a>(dump: &'a str, identifier: &str) -> Vec<&'a str> {
 
 /// `cargo rahti native logs`: what Android logged for the application.
 pub fn logs(project: &Project, config: &NativeConfig, args: &Logs) -> Result<(), NativeError> {
+    if target_of(project, args.target, args.device.as_deref())? == Platform::Windows {
+        return crate::window::logs(project, args.lines);
+    }
     let serial = device(project, args.device.as_deref())?;
     let identifier = config.identifier.as_str();
     let text = |output: std::process::Output| String::from_utf8_lossy(&output.stdout).to_string();
@@ -325,6 +375,17 @@ pub fn logs(project: &Project, config: &NativeConfig, args: &Logs) -> Result<(),
     for line in shown {
         println!("{line}");
     }
+    // What it died of, which the last lines of a stack are not.
+    let headline = crash_headline(&crashes);
+    if !headline.is_empty() {
+        println!();
+        // The crash buffer outlives a relaunch, so say when: an old crash
+        // is not why the application is closed now.
+        println!("  The last crash recorded{}:", crash_time(&crashes));
+        for line in headline {
+            println!("    {line}");
+        }
+    }
     println!();
     println!(
         "  {serial}: {} ({} lines, the last {} above{})",
@@ -341,12 +402,55 @@ pub fn logs(project: &Project, config: &NativeConfig, args: &Logs) -> Result<(),
     Ok(())
 }
 
+/// The lines of the newest crash that say what happened: the exception or
+/// the signal, the message, and the first frame in the application's own
+/// code. A crash is a few of those and then fifty frames of the runtime.
+pub(crate) fn crash_headline(crashes: &[&str]) -> Vec<String> {
+    let starts = |line: &str| {
+        line.contains("FATAL EXCEPTION")
+            || line.contains("*** *** ***")
+            || line.contains("Fatal signal")
+    };
+    let last = crashes.iter().rposition(|line| starts(line)).unwrap_or(0);
+    let telling = [
+        "FATAL EXCEPTION",
+        "Fatal signal",
+        "signal ",
+        "Abort message",
+        "Exception",
+        "Error:",
+        "Caused by",
+        "panicked",
+    ];
+    crashes[last.min(crashes.len())..]
+        .iter()
+        .filter(|line| telling.iter().any(|mark| line.contains(mark)))
+        // Past logcat's `date time P/tag(pid): `.
+        .map(|line| match line.split_once("): ") {
+            Some((_, said)) => said.trim().to_string(),
+            None => line.trim().to_string(),
+        })
+        .take(6)
+        .collect()
+}
+
+/// ` (12-19 09:42:34)`: when the newest crash was logged, in the device's
+/// own clock.
+fn crash_time(crashes: &[&str]) -> String {
+    crashes
+        .last()
+        .and_then(|line| line.get(..14))
+        .filter(|stamp| stamp.as_bytes().first().is_some_and(u8::is_ascii_digit))
+        .map(|stamp| format!(" ({stamp})"))
+        .unwrap_or_default()
+}
+
 fn describe_state(pid: Option<&str>, crash_lines: usize) -> String {
     match (pid, crash_lines) {
         (Some(pid), 0) => format!("running as process {pid}, no crash recorded"),
         (Some(pid), _) => format!("running as process {pid}, and it has crashed before"),
         (None, 0) => "not running, no crash recorded".to_string(),
-        (None, _) => "not running: it crashed".to_string(),
+        (None, _) => "not running, and a crash is recorded".to_string(),
     }
 }
 

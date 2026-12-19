@@ -149,16 +149,133 @@ fn a_session_that_does_not_hold_names_the_command_that_restores_it() {
 }
 
 #[test]
-fn a_package_from_build_ends_the_session() {
+fn a_package_from_build_ends_the_devices_session_and_leaves_the_windows() {
     let fixture = Fixture::new();
     let project = fixture.project();
-    fixture.write("native/.rahti/dev.json", r#"{"serial":"emulator-5554"}"#);
+    fixture.write(
+        "native/.rahti/dev.json",
+        r#"{"android":{"serial":"emulator-5554"},"windows":{"pid":1,"port":3000}}"#,
+    );
+    assert_eq!(
+        dev::sessions(&project),
+        [
+            rahti_native::Platform::Android,
+            rahti_native::Platform::Windows
+        ]
+    );
+    assert_eq!(
+        dev::session_serial(&project).as_deref(),
+        Some("emulator-5554")
+    );
 
+    // An Android package replaced the shell on the device; the window is
+    // another process on another target.
     dev::forget(&project);
-    assert!(!dev::record_path(&project).exists());
-    assert_eq!(dev::status(&project), None);
+    assert_eq!(dev::sessions(&project), [rahti_native::Platform::Windows]);
+    assert_eq!(dev::session_serial(&project), None);
     // And again, with nothing to forget.
     dev::forget(&project);
+    assert_eq!(dev::sessions(&project), [rahti_native::Platform::Windows]);
+}
+
+#[test]
+fn a_command_means_the_target_dev_has_a_session_for() {
+    use crate::inspect::pick_target;
+    use rahti_native::Platform::{Android, Windows};
+
+    assert_eq!(pick_target(&[Windows]), Ok(Windows));
+    assert_eq!(pick_target(&[Android]), Ok(Android));
+    // No session: a device may still be attached, running a package.
+    assert_eq!(pick_target(&[]), Ok(Android));
+    let both = pick_target(&[Android, Windows]).unwrap_err();
+    assert!(both.contains("--target android") && both.contains("--target windows"));
+}
+
+// ---------------------------------------------------------------- window
+
+#[test]
+fn a_process_id_is_the_window_only_under_the_shells_name() {
+    use crate::window::is_listed;
+
+    let row = "\"devloop-native.exe\",\"4242\",\"Console\",\"1\",\"41,204 K\"\r\n";
+    assert!(is_listed(row, 4242, "devloop-native.exe"));
+    // Windows gave the id to another program after the window closed.
+    assert!(!is_listed(
+        "\"chrome.exe\",\"4242\",\"Console\",\"1\",\"9 K\"",
+        4242,
+        "devloop-native.exe"
+    ));
+    assert!(!is_listed(row, 4243, "devloop-native.exe"));
+    assert!(!is_listed(
+        "INFO: No tasks are running which match the specified criteria.",
+        4242,
+        "devloop-native.exe"
+    ));
+    // `tasklist` cuts a long name at 25 characters.
+    assert!(is_listed(
+        "\"a-rather-long-application\",\"7\",\"Console\",\"1\",\"1 K\"",
+        7,
+        "a-rather-long-application-native.exe"
+    ));
+}
+
+#[test]
+fn a_closed_window_or_a_stopped_server_names_the_one_command() {
+    use crate::window::next_step;
+    let server = dev::parse_server(
+        r#"{"pid":1,"url":"http://127.0.0.1:3000","address":"127.0.0.1:3000","boot":"b"}"#,
+    );
+    assert!(server.is_some(), "the fixture is a server record");
+    assert!(next_step(None, false, true).contains("not running"));
+    assert!(next_step(server.as_ref(), false, true).contains("another port"));
+    assert!(next_step(server.as_ref(), true, false).contains("closed"));
+    for next in [
+        next_step(None, false, false),
+        next_step(server.as_ref(), true, false),
+    ] {
+        assert!(
+            next.contains("cargo rahti native dev --target windows --detach"),
+            "{next}"
+        );
+    }
+}
+
+#[test]
+fn a_crash_is_told_by_what_it_died_of() {
+    let crash = [
+        "12-19 09:42:34.841 F/DEBUG   (20271): *** *** *** *** *** ***",
+        "12-19 09:42:34.841 F/DEBUG   (20271): Cmdline: com.example.devloop",
+        "12-19 09:42:34.841 F/DEBUG   (20271): signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------",
+        "12-19 09:42:34.841 F/DEBUG   (20271): Abort message: 'shell-induced crash'",
+        "12-19 09:42:34.841 F/DEBUG   (20271):       #00 pc 0000000000061a4a  /apex/libc.so (abort+202)",
+    ];
+    let headline = crate::inspect::crash_headline(&crash);
+    assert_eq!(
+        headline,
+        [
+            "signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------",
+            "Abort message: 'shell-induced crash'"
+        ]
+    );
+
+    // Of two crashes, the newest.
+    let two = [
+        "12-19 09:00:00.000 E/AndroidRuntime(1): FATAL EXCEPTION: main",
+        "12-19 09:00:00.000 E/AndroidRuntime(1): java.lang.IllegalStateException: first",
+        "12-19 09:05:00.000 E/AndroidRuntime(2): FATAL EXCEPTION: main",
+        "12-19 09:05:00.000 E/AndroidRuntime(2): java.lang.NullPointerException: second",
+    ];
+    let headline = crate::inspect::crash_headline(&two);
+    assert!(
+        headline.iter().any(|line| line.contains("second")),
+        "{headline:?}"
+    );
+    assert!(
+        !headline.iter().any(|line| line.contains("first")),
+        "{headline:?}"
+    );
+
+    assert!(crate::inspect::crash_headline(&[]).is_empty());
 }
 
 // ------------------------------------------------------- looking at a device
@@ -180,9 +297,9 @@ fn a_picture_of_the_screen_is_recognised_by_its_header() {
 fn a_device_is_sent_to_a_page_of_the_application_and_nowhere_else() {
     for (given, path) in [
         ("/", "/"),
-        ("/android/settings", "/android/settings"),
+        ("/_native/android/settings", "/_native/android/settings"),
         // Without the slash, which is what survives Git Bash.
-        ("android/settings", "/android/settings"),
+        ("_native/android/settings", "/_native/android/settings"),
         (
             "/orders/42?tab=open&sort=date",
             "/orders/42?tab=open&sort=date",
@@ -237,4 +354,74 @@ fn only_this_applications_crashes_are_kept() {
     assert!(!kept.iter().any(|line| line.contains("theirs")));
 
     assert!(crate::inspect::crashes_of("", "com.example.myapp").is_empty());
+}
+
+// ------------------------------------------------------------- no device
+
+#[test]
+fn a_machine_with_no_device_is_told_what_it_can_actually_run() {
+    use crate::devices::{SdkTools, how_to_get_a_device};
+
+    // Android Studio's default install: no command-line tools.
+    let studio = how_to_get_a_device(&SdkTools {
+        emulator: true,
+        command_line: false,
+        images: Vec::new(),
+    });
+    assert!(studio.contains("Virtual Device Manager"), "{studio}");
+    assert!(!studio.contains("avdmanager create"), "{studio}");
+    assert!(studio.contains("USB debugging"), "a phone is always a way");
+
+    // With them, the commands, and only the ones still needed.
+    let bare = how_to_get_a_device(&SdkTools {
+        emulator: false,
+        command_line: true,
+        images: Vec::new(),
+    });
+    assert!(bare.contains("sdkmanager \"emulator\""), "{bare}");
+    assert!(bare.contains("sdkmanager \"system-images;"), "{bare}");
+    assert!(
+        bare.contains("avdmanager create avd -n Rahti_Phone"),
+        "{bare}"
+    );
+
+    let abi = if cfg!(target_arch = "aarch64") {
+        "arm64-v8a"
+    } else {
+        "x86_64"
+    };
+    let image = format!("system-images;android-36;google_apis;{abi}");
+    let ready = how_to_get_a_device(&SdkTools {
+        emulator: true,
+        command_line: true,
+        images: vec![image.clone()],
+    });
+    assert!(
+        !ready.contains("sdkmanager"),
+        "nothing to download: {ready}"
+    );
+    assert!(ready.contains(&format!("-k \"{image}\"")), "{ready}");
+
+    for advice in [&studio, &bare, &ready] {
+        assert!(
+            advice.contains("cargo rahti native dev --target android --detach"),
+            "{advice}"
+        );
+    }
+}
+
+#[test]
+fn working_without_a_device_is_a_browser_at_the_phones_size() {
+    let advice = crate::devices::browser_instead("http://127.0.0.1:3000", "/_native/android");
+    assert!(
+        advice.contains("http://127.0.0.1:3000/_native/android?rahti-native=android"),
+        "{advice}"
+    );
+    assert!(advice.contains("--viewport 400x850"), "{advice}");
+
+    let advice = crate::devices::browser_instead("http://127.0.0.1:3000", "/home?tab=1");
+    assert!(
+        advice.contains("/home?tab=1&rahti-native=android"),
+        "{advice}"
+    );
 }

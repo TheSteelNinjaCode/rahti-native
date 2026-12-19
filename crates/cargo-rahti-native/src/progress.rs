@@ -311,7 +311,7 @@ pub fn status(project: &Project, args: &crate::args::Status) -> Result<(), Nativ
         std::thread::sleep(Duration::from_secs(2));
     };
 
-    // The Android `dev` session, as it is now rather than as it was recorded.
+    // The `dev` sessions, by target, as they are now rather than as recorded.
     let mut report = report;
     let session = crate::dev::status(project);
     if let Some(session) = &session {

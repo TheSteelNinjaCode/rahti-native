@@ -37,6 +37,7 @@ mod release_key;
 mod run;
 mod schema;
 mod shell;
+mod window;
 
 #[cfg(test)]
 #[path = "tests/mod.rs"]
@@ -201,9 +202,9 @@ USAGE:
     cargo rahti native status [--wait] [--timeout <seconds>] [--json]
     cargo rahti native devices [--json]
     cargo rahti native emulator [<avd>]
-    cargo rahti native screenshot [--device <serial>] [--json]
-    cargo rahti native open <path> [--device <serial>]
-    cargo rahti native logs [--device <serial>] [--lines <n>]
+    cargo rahti native screenshot [--target <t>] [--device <serial>] [--json]
+    cargo rahti native open [<path>] [--target <t>] [--device <serial>]
+    cargo rahti native logs [--target <t>] [--device <serial>] [--lines <n>]
 
     <target> is `windows` or `android`.
 
@@ -265,28 +266,32 @@ ICON:
                        White by default.
 
 DEV:
-    Windows builds and launches the application in a window, with development
-    diagnostics on, and stays until the window closes.
+    Runs the application on this machine, under the development server, and
+    shows it in a debug shell: on a device for Android, in the package's
+    window for Windows. An edit never rebuilds a package. It starts the
+    server (`cargo rahti restart`) unless one is running, builds a shell that
+    opens it — once, and again only when native/ or rahti.native.json changes
+    — then runs `cargo rahti dev`, which applies each save, and the device or
+    the window follows: markup at once, a stylesheet in place, Rust when the
+    new server is up, a compile error over the page. The bridge is the real
+    one. It is not the package: `build` still proves that.
 
-    Android runs the application on this machine and shows it on the device,
-    so an edit never rebuilds the package. It starts the development server
-    (`cargo rahti restart`) unless one is running, forwards its port to the
-    device with `adb reverse`, and installs a debug shell that opens it. The
-    shell is built once and again only when native/ or rahti.native.json
-    changes. Then it runs `cargo rahti dev`, which applies each save, and the
-    device follows: markup at once, a stylesheet in place, Rust when the new
-    server is up, a compile error over the page. The bridge is the real one.
-    It is not the package: `build --device` still proves that.
+    Android forwards the server's port to the device with `adb reverse` and
+    installs the shell there. With no device and no emulator on the machine
+    it says how to get one, and how to go on in a browser at phone size; it
+    installs nothing. Windows starts the window as a process of its own and
+    stays until it is closed.
 
-    --device <d>       An `adb devices` serial, an AVD name, or `emulator`.
-                       Without it: the only attached device, or the emulator,
-                       which is started if it is not running.
-    --detach           End once the device shows the application, and leave
-                       the server running. For agents: after it, an edit is
-                       `cargo rahti restart`, the device's page errors are in
-                       `cargo rahti status`, and `cargo rahti native status`
-                       says whether the session still holds. The session is
-                       recorded in native/.rahti/dev.json.
+    --device <d>       Android: an `adb devices` serial, an AVD name, or
+                       `emulator`. Without it: the only attached device, or
+                       the emulator, which is started if it is not running.
+    --detach           End once the device or the window shows the
+                       application, and leave the server running. For
+                       agents: after it, an edit is `cargo rahti restart`,
+                       the page's errors are in `cargo rahti status`, and
+                       `cargo rahti native status` says whether the session
+                       still holds. Sessions are recorded in
+                       native/.rahti/dev.json.
 
 BUILD:
     Windows produces an NSIS .exe installer and an .msi. Android produces an
@@ -317,10 +322,11 @@ BUILD:
 
 STATUS:
     What the current or last build is doing or did, from build.json. Exits
-    zero only for a build that succeeded. After an Android `dev`, also the
-    session: whether the server runs, the device is attached, the port is
-    forwarded and the application is running, and the command that restores
-    whichever does not hold (`dev` in the JSON, with `ready` and `next`).
+    zero only for a build that succeeded. After a `dev`, also its sessions
+    (`dev.android`, `dev.windows` in the JSON): whether the server runs, the
+    device is attached with its port forwarded, the application or the
+    window is running, and the command that restores whichever does not hold
+    (`ready` and `next`).
 
     --wait             Wait for a running build to end first.
     --timeout <s>      Stop waiting after this many seconds (implies --wait).
@@ -328,7 +334,8 @@ STATUS:
 
 DEVICES:
     Attached devices with their state, model and ABI, and the AVDs this
-    machine can start. `--json` for agents.
+    machine can start. With neither, how to attach a phone or make an
+    emulator on this machine (`advice` in the JSON). `--json` for agents.
 
 EMULATOR:
     Have an emulator ready and print its serial: the AVD named, or without a
@@ -336,20 +343,30 @@ EMULATOR:
     running, waits for it to finish booting, then exits.
 
 SCREENSHOT, OPEN, LOGS:
-    A device, for whoever cannot look at it. Each ends at once, and without
-    `--device` means the device `dev` is using, or the only one attached.
+    A device or the window, for whoever cannot look at it. Each ends at once.
 
-    screenshot         The screen as a PNG in native/.rahti/screenshots/, and
-                       its path. `--json` gives `path`, `serial`, `width` and
-                       `height`.
-    open <path>        Restart the application under `dev` on that page, for
-                       example `open android/settings`. The leading slash is
+    --target <t>       `android` or `windows`. Without it: whichever `dev`
+                       has a session for, and it has to be said when there
+                       are both.
+    --device <d>       Android: which device. Without it: the one `dev` is
+                       using, or the only one attached.
+
+    screenshot         A PNG in native/.rahti/screenshots/, and its path: a
+                       device's screen, or the window's page (also when
+                       another window covers it; not when it is minimized).
+                       `--json` gives `path`, `width`, `height`, and `serial`
+                       or `pid`.
+    open [<path>]      Restart the application under `dev` on that page, for
+                       example `open _native/android/settings`; without a
+                       path, on the page the package starts on. The leading slash is
                        optional, and Git Bash on Windows rewrites one, so
-                       leave it off there. Only a shell `dev` installed takes
+                       leave it off there. Only a shell `dev` started takes
                        it: a package opens where rahti.native.json says.
-    logs               What Android logged for the application, and its
-                       crashes, in native/.rahti/device.log; the last lines
-                       are printed. `--lines <n>` prints more or fewer (60).
+    logs               Android: what it logged for the application, and its
+                       crashes, in native/.rahti/device.log, with what the
+                       last crash died of. Windows: what the window's process
+                       printed, in native/.rahti/window.log. The last lines
+                       are printed; `--lines <n>` prints more or fewer (60).
                        What the page itself reported is in `cargo rahti
                        status`, not here.
 

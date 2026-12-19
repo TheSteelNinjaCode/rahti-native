@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use rahti_native::{NativeConfig, NativeError};
+use rahti_native::{NativeConfig, NativeError, Platform};
 
 use crate::args::Dev;
 use crate::devices;
@@ -41,7 +41,7 @@ use crate::project::Project;
 use crate::run;
 
 /// What the generated shell has to contain to open a development server.
-const SHELL_MARKER: &str = "RAHTI_NATIVE_DEV_SERVER";
+pub(crate) const SHELL_MARKER: &str = "RAHTI_NATIVE_DEV_SERVER";
 
 /// Where the session is recorded.
 pub(crate) fn record_path(project: &Project) -> PathBuf {
@@ -55,12 +55,59 @@ fn start_log(project: &Project) -> PathBuf {
 
 /// The shell on the device is no longer `dev`'s: `build` installed a package.
 pub(crate) fn forget(project: &Project) {
-    let _ = std::fs::remove_file(record_path(project));
+    let Some(mut record) = read_record(project) else {
+        return;
+    };
+    if let Some(sessions) = record.as_object_mut() {
+        sessions.remove("android");
+    }
+    let _ = save_record(project, &record);
+}
+
+/// One target's session, as it was recorded.
+pub(crate) fn session(project: &Project, target: &str) -> Option<serde_json::Value> {
+    let session = read_record(project)?.get(target)?.clone();
+    session.is_object().then_some(session)
+}
+
+pub(crate) fn save_session(
+    project: &Project,
+    target: &str,
+    session: serde_json::Value,
+) -> Result<PathBuf, NativeError> {
+    let mut record = read_record(project)
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    record[target] = session;
+    save_record(project, &record)
+}
+
+fn save_record(project: &Project, record: &serde_json::Value) -> Result<PathBuf, NativeError> {
+    let path = record_path(project);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| NativeError::io("dev", parent, e))?;
+    }
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(record).unwrap_or_default(),
+    )
+    .map_err(|e| NativeError::io("dev", &path, e))?;
+    Ok(path)
+}
+
+/// Which targets have a session recorded.
+pub(crate) fn sessions(project: &Project) -> Vec<Platform> {
+    [Platform::Android, Platform::Windows]
+        .into_iter()
+        .filter(|target| session(project, target.name()).is_some())
+        .collect()
 }
 
 /// The device the recorded session is on.
 pub(crate) fn session_serial(project: &Project) -> Option<String> {
-    read_record(project)?["serial"].as_str().map(str::to_string)
+    session(project, "android")?["serial"]
+        .as_str()
+        .map(str::to_string)
 }
 
 // ---------------------------------------------------------------- server
@@ -139,14 +186,14 @@ pub(crate) fn boot_in(response: &str) -> Option<String> {
 }
 
 /// The process of a `cargo rahti dev` watching this project, when one is.
-fn watcher(project: &Project) -> Option<u32> {
+pub(crate) fn watcher(project: &Project) -> Option<u32> {
     let text = std::fs::read_to_string(project.root.join(".rahti/dev-watch.json")).ok()?;
     let record: serde_json::Value = serde_json::from_str(&text).ok()?;
     let pid = u32::try_from(record["pid"].as_u64()?).ok()?;
     (record["stop"] != true && crate::progress::process_alive(pid)).then_some(pid)
 }
 
-fn cargo_rahti(project: &Project, verb: &str) -> Command {
+pub(crate) fn cargo_rahti(project: &Project, verb: &str) -> Command {
     let mut command = Command::new("cargo");
     command.args(["rahti", verb]).current_dir(&project.root);
     command
@@ -156,7 +203,7 @@ fn cargo_rahti(project: &Project, verb: &str) -> Command {
 ///
 /// One that is running is left as it is: making it current is `cargo rahti
 /// restart`, which whoever edits runs anyway.
-fn ensure_server(project: &Project) -> Result<DevServer, NativeError> {
+pub(crate) fn ensure_server(project: &Project) -> Result<DevServer, NativeError> {
     if let Some(server) = running_server(project) {
         println!("  server: {} is running (boot {})", server.url, server.boot);
         return Ok(server);
@@ -235,6 +282,20 @@ fn installed(serial: &str, identifier: &str) -> bool {
 
 fn app_running(serial: &str, identifier: &str) -> bool {
     adb_says(serial, &["shell", "pidof", identifier]).is_some_and(|out| !out.trim().is_empty())
+}
+
+/// Wait for an application that was just started to have a process.
+///
+/// `am start` returns before there is one, and a `status` asked in that
+/// moment says the application is not running.
+pub(crate) fn wait_until_running(serial: &str, identifier: &str) -> bool {
+    for _ in 0..20 {
+        if app_running(serial, identifier) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    false
 }
 
 fn forwarded(serial: &str, port: u16) -> bool {
@@ -332,19 +393,25 @@ fn read_record(project: &Project) -> Option<serde_json::Value> {
 
 // --------------------------------------------------------------- command
 
+/// Refuse a shell that would run its own application whatever `dev` told it.
+pub(crate) fn shell_opens_a_server(project: &Project) -> Result<(), NativeError> {
+    let shell = project.native_dir().join("src/lib.rs");
+    if std::fs::read_to_string(&shell).is_ok_and(|source| source.contains(SHELL_MARKER)) {
+        return Ok(());
+    }
+    Err(NativeError::at(
+        "dev",
+        &shell,
+        "this shell cannot open a development server: it was generated by an older \
+         cargo-rahti-native, or edited.\n  \
+         Regenerate it with: cargo rahti native init\n  \
+         (`--force` takes back a file you edited, and keeps nothing of it.)",
+    ))
+}
+
 /// `cargo rahti native dev --target android`.
 pub fn android(project: &Project, config: &NativeConfig, args: &Dev) -> Result<(), NativeError> {
-    let shell = project.native_dir().join("src/lib.rs");
-    if !std::fs::read_to_string(&shell).is_ok_and(|source| source.contains(SHELL_MARKER)) {
-        return Err(NativeError::at(
-            "dev",
-            &shell,
-            "this shell cannot open a development server: it was generated by an older \
-             cargo-rahti-native, or edited.\n  \
-             Regenerate it with: cargo rahti native init\n  \
-             (`--force` takes back a file you edited, and keeps nothing of it.)",
-        ));
-    }
+    shell_opens_a_server(project)?;
 
     // Before the server and the device: a missing NDK should cost a sentence.
     let warnings = run::prepare(project, config, args.target, false)?;
@@ -354,7 +421,17 @@ pub fn android(project: &Project, config: &NativeConfig, args: &Dev) -> Result<(
     }
 
     let server = ensure_server(project)?;
-    let serial = devices::resolve(project, &device_name(args))?;
+    // The server is up by now, so a machine with no device is told how to
+    // carry on without one as well as how to get one.
+    let serial = devices::resolve(project, &device_name(args)).map_err(|error| {
+        NativeError::new(
+            "android",
+            format!(
+                "{error}\n\n{}",
+                devices::browser_instead(&server.url, config.start_path("android"))
+            ),
+        )
+    })?;
     let abi = run::device_abi(&serial)?;
     let device_url = server.device_url();
 
@@ -363,7 +440,7 @@ pub fn android(project: &Project, config: &NativeConfig, args: &Dev) -> Result<(
     println!("  device: {serial} reaches the server at {device_url} (adb reverse {reverse})");
 
     let built_from = fingerprint(project, config, &device_url, abi.flavor());
-    let current = read_record(project).is_some_and(|record| {
+    let current = session(project, "android").is_some_and(|record| {
         record["serial"] == serial.as_str() && record["fingerprint"] == built_from.as_str()
     }) && installed(&serial, &config.identifier);
 
@@ -396,12 +473,8 @@ pub fn android(project: &Project, config: &NativeConfig, args: &Dev) -> Result<(
         "shell": if current { "current" } else { "built" },
         "updated": crate::progress::now(),
     });
-    let path = record_path(project);
-    std::fs::write(
-        &path,
-        serde_json::to_string_pretty(&record).unwrap_or_default(),
-    )
-    .map_err(|e| NativeError::io("dev", &path, e))?;
+    let path = save_session(project, "android", record)?;
+    wait_until_running(&serial, &config.identifier);
 
     println!();
     println!("  {serial} shows {device_url}{start}, served from this machine.");
@@ -452,12 +525,24 @@ pub fn android(project: &Project, config: &NativeConfig, args: &Dev) -> Result<(
 
 // ---------------------------------------------------------------- status
 
-/// The recorded session, with whether each part of it holds right now.
+/// The recorded sessions, by target, with whether each part of one holds
+/// right now.
 ///
-/// `None` when `dev` has not put a shell on a device, or `build` has since
-/// replaced it with a package.
+/// `None` when `dev` has no session: nothing was started, or `build` has
+/// since replaced the shell on the device with a package.
 pub(crate) fn status(project: &Project) -> Option<serde_json::Value> {
-    let mut report = read_record(project)?;
+    let mut report = serde_json::Map::new();
+    if let Some(android) = android_status(project) {
+        report.insert("android".to_string(), android);
+    }
+    if let Some(windows) = crate::window::status(project) {
+        report.insert("windows".to_string(), windows);
+    }
+    (!report.is_empty()).then(|| report.into())
+}
+
+fn android_status(project: &Project) -> Option<serde_json::Value> {
+    let mut report = session(project, "android")?;
     let serial = report["serial"].as_str()?.to_string();
     let identifier = report["identifier"].as_str()?.to_string();
     let port = u16::try_from(report["port"].as_u64()?).ok()?;
@@ -471,11 +556,7 @@ pub(crate) fn status(project: &Project) -> Option<serde_json::Value> {
     // A server that came back on another port is one the shell does not open.
     let same_port = server.as_ref().is_some_and(|server| server.port == port);
 
-    report["serverRunning"] = server.is_some().into();
-    if let Some(server) = &server {
-        report["serverBoot"] = server.boot.as_str().into();
-        report["serverPid"] = server.pid.into();
-    }
+    describe_server(&mut report, server.as_ref());
     report["deviceAttached"] = attached.into();
     report["portForwarded"] = port_forwarded.into();
     report["appRunning"] = running.into();
@@ -485,6 +566,14 @@ pub(crate) fn status(project: &Project) -> Option<serde_json::Value> {
         report["next"] = next_step(server.is_some(), same_port, attached).into();
     }
     Some(report)
+}
+
+pub(crate) fn describe_server(report: &mut serde_json::Value, server: Option<&DevServer>) {
+    report["serverRunning"] = server.is_some().into();
+    if let Some(server) = server {
+        report["serverBoot"] = server.boot.as_str().into();
+        report["serverPid"] = server.pid.into();
+    }
 }
 
 /// The one command that puts a session that does not hold back together.
@@ -506,21 +595,41 @@ pub(crate) fn next_step(server: bool, same_port: bool, attached: bool) -> &'stat
 
 pub(crate) fn print_status(report: &serde_json::Value) {
     let yes_no = |value: &serde_json::Value| if value == true { "yes" } else { "no" };
-    println!();
-    println!(
-        "  dev session: {} shows {}{}",
-        report["serial"].as_str().unwrap_or("the device"),
-        report["deviceUrl"].as_str().unwrap_or(""),
-        report["start"].as_str().unwrap_or("")
-    );
-    println!(
-        "    server running {}, device attached {}, port forwarded {}, application running {}",
-        yes_no(&report["serverRunning"]),
-        yes_no(&report["deviceAttached"]),
-        yes_no(&report["portForwarded"]),
-        yes_no(&report["appRunning"]),
-    );
-    match report["next"].as_str() {
+    if let Some(android) = report.get("android") {
+        println!();
+        println!(
+            "  dev session: {} shows {}{}",
+            android["serial"].as_str().unwrap_or("the device"),
+            android["deviceUrl"].as_str().unwrap_or(""),
+            android["start"].as_str().unwrap_or("")
+        );
+        println!(
+            "    server running {}, device attached {}, port forwarded {}, application running {}",
+            yes_no(&android["serverRunning"]),
+            yes_no(&android["deviceAttached"]),
+            yes_no(&android["portForwarded"]),
+            yes_no(&android["appRunning"]),
+        );
+        print_next(android);
+    }
+    if let Some(windows) = report.get("windows") {
+        println!();
+        println!(
+            "  dev session: the window shows {}{}",
+            windows["deviceUrl"].as_str().unwrap_or(""),
+            windows["start"].as_str().unwrap_or("")
+        );
+        println!(
+            "    server running {}, window open {}",
+            yes_no(&windows["serverRunning"]),
+            yes_no(&windows["appRunning"]),
+        );
+        print_next(windows);
+    }
+}
+
+fn print_next(session: &serde_json::Value) {
+    match session["next"].as_str() {
         Some(next) => println!("    {next}"),
         None => println!("    ready: an edit is `cargo rahti restart`."),
     }

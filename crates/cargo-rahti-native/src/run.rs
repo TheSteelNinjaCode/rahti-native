@@ -36,23 +36,14 @@ use crate::doctor;
 use crate::progress::Progress;
 use crate::project::Project;
 
+/// `dev`: the application runs on this machine under `cargo rahti dev`, and
+/// a debug shell shows it — on a device (`crate::dev`) or in a window
+/// (`crate::window`). Neither rebuilds a package for an edit.
 pub fn dev(project: &Project, config: &NativeConfig, args: &Dev) -> Result<(), NativeError> {
-    // Android runs the application on this machine and shows it on the
-    // device: see `crate::dev`.
-    if args.target == Platform::Android {
-        return crate::dev::android(project, config, args);
+    match args.target {
+        Platform::Android => crate::dev::android(project, config, args),
+        _ => crate::window::dev(project, config, args),
     }
-
-    prepare(project, config, args.target, false)?;
-    set_dev_server(project, None)?;
-
-    let mut command = doctor::cargo_tauri(&["dev"]);
-    command.current_dir(project.native_dir());
-    add_application_watch_folders(&mut command, project);
-
-    println!("  running {}", describe(&command));
-    println!();
-    execute(command, "dev")
 }
 
 /// Where a debug shell is told which development server to open.
@@ -90,36 +81,6 @@ pub(crate) fn attached_devices(output: &str) -> Vec<&str> {
             (columns.next() == Some("device")).then_some(serial)
         })
         .collect()
-}
-
-/// Teach Tauri about the application outside the shell's own workspace.
-///
-/// `native/` is deliberately its own Cargo workspace, so Tauri discovers no
-/// path dependency to watch above it. Without these explicit paths, editing a
-/// page or component leaves the running native application unchanged.
-///
-/// `public/` is not watched: the embedded Rahti server serves the checkout
-/// directly and swaps CSS or reloads the WebView itself. This is the Windows
-/// `dev`; Android's watches nothing here, because its application runs on
-/// this machine under `cargo rahti dev`.
-fn add_application_watch_folders(command: &mut Command, project: &Project) {
-    for path in application_watch_folders(project) {
-        command.arg("--additional-watch-folders").arg(path);
-    }
-}
-
-pub(crate) fn application_watch_folders(project: &Project) -> Vec<PathBuf> {
-    let mut candidates = vec![
-        project.root.join("src"),
-        project.root.join("Cargo.toml"),
-        project.root.join("Cargo.lock"),
-        project.root.join("build.rs"),
-        project.root.join("rahti.config.json"),
-        project.root.join(".env"),
-    ];
-
-    candidates.retain(|path| path.exists());
-    candidates
 }
 
 pub fn build(project: &Project, config: &NativeConfig, args: &Build) -> Result<(), NativeError> {

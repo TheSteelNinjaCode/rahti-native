@@ -341,9 +341,8 @@ fn tauri_cli() -> Finding {
         Some(version) => Finding::missing(
             "cargo tauri",
             format!(
-                "{} is installed, but Rahti native development needs Tauri CLI 2.8 or newer.\n   \
-                 Version 2.8 added the external watch folders that make changes in the Rahti\n   \
-                 application outside native/ rebuild and restart the package.\n   \
+                "{} is installed, but Rahti native packaging needs Tauri CLI 2.8 or newer:\n   \
+                 it is the oldest one these packages are built with.\n   \
                  Fix: cargo install tauri-cli --version \"^2.8\" --locked --force",
                 version.trim()
             ),
@@ -531,6 +530,8 @@ fn android(project: &Project, config: &NativeConfig, release: bool) -> Vec<Findi
         ),
     });
 
+    findings.push(android_device());
+
     findings.push(Finding::ok(
         "minimum API level",
         format!("android.minSdk = {}", config.android.min_sdk),
@@ -554,6 +555,40 @@ fn android(project: &Project, config: &NativeConfig, release: bool) -> Vec<Findi
     }
 
     findings
+}
+
+/// Whether there is anything to run the application on. Never a reason to
+/// stop: a build that only produces a file needs no device, and a browser at
+/// a phone's size shows the same pages.
+fn android_device() -> Finding {
+    let ready = crate::devices::attached()
+        .iter()
+        .filter(|device| device.ready())
+        .count();
+    let avds = crate::devices::avds();
+    if ready == 0 && avds.is_empty() {
+        return Finding::warning(
+            "android device",
+            format!(
+                "Nothing is attached and this machine has no emulator, so `dev` and\n   \
+                 `build --device` have nowhere to run. A build that only makes a file does not\n   \
+                 need one, and `cargo rahti dev` with a browser at phone size shows the same pages\n   \
+                 (`?rahti-native=android`).\n\n{}",
+                crate::devices::how_to_get_a_device(&crate::devices::SdkTools::found())
+            ),
+        );
+    }
+    Finding::ok(
+        "android device",
+        format!(
+            "{ready} attached{}",
+            if avds.is_empty() {
+                String::new()
+            } else {
+                format!("; emulators: {}", avds.join(", "))
+            }
+        ),
+    )
 }
 
 /// No key configured: a release signs with this machine's key, made on the

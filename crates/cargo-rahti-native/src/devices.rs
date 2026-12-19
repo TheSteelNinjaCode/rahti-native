@@ -210,6 +210,13 @@ fn no_device(name: &str, attached: &[Attached], avds: &[String]) -> NativeError 
         .filter(|d| d.ready())
         .map(|d| d.serial.as_str())
         .collect();
+    // Nothing at all: the question is not which name, but how to have one.
+    if ready.is_empty() && avds.is_empty() {
+        return NativeError::new(
+            "android",
+            how_to_get_a_device(&SdkTools::found()).trim_start(),
+        );
+    }
     NativeError::new(
         "android",
         format!(
@@ -224,11 +231,148 @@ fn no_device(name: &str, attached: &[Attached], avds: &[String]) -> NativeError 
                 ready.join(", ")
             },
             if avds.is_empty() {
-                "none — create one in Android Studio's Device Manager".to_string()
+                "none".to_string()
             } else {
                 avds.join(", ")
             }
         ),
+    )
+}
+
+// ------------------------------------------------------------ no device
+
+/// What this machine's SDK can make an emulator with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SdkTools {
+    /// `<sdk>/emulator` is installed.
+    pub emulator: bool,
+    /// `sdkmanager` and `avdmanager`: the command-line tools, which Android
+    /// Studio does not install by default.
+    pub command_line: bool,
+    /// Installed system images, as `sdkmanager` names them.
+    pub images: Vec<String>,
+}
+
+impl SdkTools {
+    pub(crate) fn found() -> Self {
+        let Some(sdk) = doctor::android_sdk() else {
+            return SdkTools::default();
+        };
+        let script = if cfg!(windows) {
+            "avdmanager.bat"
+        } else {
+            "avdmanager"
+        };
+        let command_line = std::fs::read_dir(sdk.join("cmdline-tools"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|version| version.path().join("bin").join(script).is_file());
+
+        // system-images/<api>/<tag>/<abi>
+        let mut images = Vec::new();
+        let children = |dir: &std::path::Path| -> Vec<PathBuf> {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect()
+        };
+        let name = |path: &std::path::Path| {
+            path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        };
+        for api in children(&sdk.join("system-images")) {
+            for tag in children(&api) {
+                for abi in children(&tag) {
+                    images.push(format!(
+                        "system-images;{};{};{}",
+                        name(&api),
+                        name(&tag),
+                        name(&abi)
+                    ));
+                }
+            }
+        }
+        images.sort();
+
+        SdkTools {
+            emulator: emulator_binary().is_some(),
+            command_line,
+            images,
+        }
+    }
+}
+
+/// The name this tool suggests for an emulator made on its advice.
+const SUGGESTED_AVD: &str = "Rahti_Phone";
+
+/// How to have a device, for a machine with none attached and no AVD.
+///
+/// Nothing here is run: an emulator is a download of a gigabyte or more and
+/// a change to the machine, so it is the person's to make. The commands are
+/// the ones this SDK can actually run — `sdkmanager` exists only where the
+/// command-line tools were installed — and a phone is always the other way.
+pub(crate) fn how_to_get_a_device(tools: &SdkTools) -> String {
+    let abi = if cfg!(target_arch = "aarch64") {
+        "arm64-v8a"
+    } else {
+        "x86_64"
+    };
+    let mut steps = String::from(
+        "  There is no Android device to use. Either of these gives one:\n\n  \
+         A phone: turn on USB debugging in its developer options, plug it in and accept the\n  \
+         prompt. `cargo rahti native devices` then lists it.\n\n",
+    );
+
+    if tools.command_line {
+        // An image for this machine's processor, already here if possible.
+        let installed = tools.images.iter().rev().find(|image| image.ends_with(abi));
+        let image = installed
+            .cloned()
+            .unwrap_or_else(|| format!("system-images;android-35;google_apis;{abi}"));
+        steps.push_str("  An emulator, with the SDK's command-line tools:\n");
+        if !tools.emulator {
+            steps.push_str("    sdkmanager \"emulator\"\n");
+        }
+        if installed.is_none() {
+            steps.push_str(&format!(
+                "    sdkmanager \"{image}\"        (a download of about 1.5 GB)\n"
+            ));
+        }
+        steps.push_str(&format!(
+            "    avdmanager create avd -n {SUGGESTED_AVD} -k \"{image}\" -d pixel_7\n"
+        ));
+    } else {
+        steps.push_str(
+            "  An emulator, in Android Studio: More Actions > Virtual Device Manager > Create\n  \
+             Device, pick a phone and a system image (a download of about 1.5 GB), Finish.\n  \
+             (The SDK's command-line tools, which could do this from a terminal, are not\n  \
+             installed: SDK Manager > SDK Tools > Android SDK Command-line Tools.)\n",
+        );
+    }
+    steps.push_str(
+        "\n  Then `cargo rahti native dev --target android --detach` starts it and puts the\n  \
+         application on it.",
+    );
+    steps
+}
+
+/// How to keep working with no device at all: the same pages in a browser at
+/// a phone's size, with the bridge simulated.
+pub(crate) fn browser_instead(server: &str, start: &str) -> String {
+    let query = if start.contains('?') { '&' } else { '?' };
+    format!(
+        "  No device is needed to keep working. The application is running at {server}, and\n  \
+         a browser about 400 by 850 shows what the phone would, with a simulated bridge:\n    \
+         {server}{start}{query}rahti-native=android\n  \
+         From a terminal, a headless browser loads it and keeps a picture:\n    \
+         cargo rahti status --visit {start} --screenshot --viewport 400x850\n  \
+         What the operating system draws — a dialog, a notification, the Back button — is\n  \
+         only seen on a device."
     )
 }
 
@@ -313,10 +457,10 @@ pub(crate) fn boot(project: &Project, avd: &str, wait: Duration) -> Result<Strin
     ))
 }
 
-/// Leave the emulator running after this command, without a console of its
-/// own on Windows.
+/// Leave a process (the emulator, the `dev` window) running after this
+/// command, without a console of its own on Windows.
 #[cfg(windows)]
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -324,7 +468,7 @@ fn detach(command: &mut Command) {
 }
 
 #[cfg(not(windows))]
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // Its own process group, so a Ctrl-C at this terminal does not reach it.
     command.process_group(0);
@@ -370,13 +514,17 @@ pub fn list(args: &crate::args::Devices) -> Result<(), NativeError> {
                 serde_json::json!({ "name": name, "running": serial.is_some(), "serial": serial })
             })
             .collect();
+        let mut report = serde_json::json!({
+            "devices": devices,
+            "avds": avd_list,
+        });
+        // Nothing to run on: how to get something, as `doctor` says it.
+        if !attached.iter().any(Attached::ready) && avds.is_empty() {
+            report["advice"] = how_to_get_a_device(&SdkTools::found()).into();
+        }
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "devices": devices,
-                "avds": avd_list,
-            }))
-            .unwrap_or_default()
+            serde_json::to_string_pretty(&report).unwrap_or_default()
         );
         return Ok(());
     }
@@ -409,7 +557,7 @@ pub fn list(args: &crate::args::Devices) -> Result<(), NativeError> {
     println!();
     println!("  AVDs:");
     if avds.is_empty() {
-        println!("    none — create one in Android Studio's Device Manager");
+        println!("    none");
     }
     for name in &avds {
         let up = running
@@ -422,8 +570,15 @@ pub fn list(args: &crate::args::Devices) -> Result<(), NativeError> {
         );
     }
     println!();
+    if !attached.iter().any(Attached::ready) && avds.is_empty() {
+        println!("{}", how_to_get_a_device(&SdkTools::found()));
+        return Ok(());
+    }
     println!(
-        "  Install and start on one: cargo rahti native build --target android --debug --device <serial|avd|emulator>"
+        "  Work on one:     cargo rahti native dev --target android --detach [--device <serial|avd|emulator>]"
+    );
+    println!(
+        "  Install on one:  cargo rahti native build --target android --debug --device <serial|avd|emulator>"
     );
     Ok(())
 }

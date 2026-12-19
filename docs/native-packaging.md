@@ -38,7 +38,7 @@ rules; nothing below is rebuilt, wrapped or configured per application.
 
 | Need | It is already | What you write |
 | --- | --- | --- |
-| A phone screen, a desktop screen | A route tree per package, opened through `start` | A page under `src/app/android/` or `src/app/desktop/` |
+| A phone screen, a desktop screen | A route tree per package outside `src/app/`, opened through `start` | A screen under `src/native/android/` or `src/native/desktop/` |
 | Room for the status bar, the cutout and the keyboard | Padded by every Android build | Nothing. No safe-area CSS for the top of the page. |
 | Not behaving like a web page | The bridge turns off the WebView's right-click menu, browser keys and link dragging; each tree's stylesheet sets the platform's look | Pages to the checklists in "Make it feel native" |
 | A launch screen | Installed by every Android build | Its two colours, if the defaults are wrong |
@@ -54,7 +54,7 @@ rules; nothing below is rebuilt, wrapped or configured per application.
 | The Content-Security-Policy | The web deployment's, with Trusted Types | Nothing. Never add `'unsafe-inline'` or `'unsafe-eval'` to `script-src`. |
 | Signing a test build | The machine's own key | Nothing |
 | An icon at every size | `cargo rahti native icon <image>` | One square image |
-| Seeing a package's screens while you build them | A browser at the package's size, with `?rahti-native=android` or `?rahti-native=windows` | Nothing: see "Build in a browser, prove on a device" |
+| Seeing a package's screens while you build them | A browser at the package's size on `/_native/android` or `/_native/desktop` (auto-simulates the bridge; `?rahti-native=…` works on any route) | Nothing: see "Build in a browser, prove on a device" |
 | Knowing a change works on a device | `build --target android --debug --device emulator`, then `native/.rahti/build.json` | Nothing |
 | "Can't connect" for a hosted application | The bundled start page | Its words, if they should differ |
 
@@ -114,9 +114,10 @@ pages, which Google Play requires of current apps.
 cargo rahti native init --identifier com.example.myapp --windows --android
 cargo rahti native doctor
 cargo rahti native icon  public/images/logo.svg
-cargo rahti native dev   --target windows
 cargo rahti native dev   --target android
 cargo rahti native dev   --target android --detach
+cargo rahti native dev   --target windows
+cargo rahti native dev   --target windows --detach
 cargo rahti native build --target windows
 cargo rahti native build --target android --format apk
 cargo rahti native build --target android --format aab
@@ -126,9 +127,22 @@ cargo rahti native status --wait
 cargo rahti native devices
 cargo rahti native emulator Medium_Phone
 cargo rahti native screenshot
-cargo rahti native open android/settings
+cargo rahti native open _native/android/settings
 cargo rahti native logs
+cargo rahti native screenshot --target windows
 ```
+
+`init` takes, besides `--identifier`, `--windows` and `--android`:
+
+| Flag | What it sets |
+| --- | --- |
+| `--name <name>` | `productName` and `window.title`, what the installed application is called. The first run defaults it to the cargo package name, title-cased. |
+| `--app-version <v>` | `version`, `major.minor.patch`, all numeric. The first run defaults it to the cargo package version. |
+| `--local <path>` | `local`: depend on a `rahti-native` checkout by path rather than by version. |
+| `-f`, `--force` | Take back a generated file you have edited; what it replaces is not kept. |
+
+A flag on a later run changes the value it names and leaves the rest of
+`rahti.native.json` as it is.
 
 `cargo rahti-native …` reaches the same tool directly, through cargo's own
 subcommand dispatch. If the helper is not installed, `cargo rahti native`
@@ -150,13 +164,16 @@ scraping a terminal:
 | Wait for it, then tell me | `status --wait` (or `--timeout <seconds>`). Exits zero only for a build that succeeded. |
 | What did the build produce, and what should be said about it? | `native/.rahti/build.json`: `target`, `profile`, `abi`, `device`, `installed`, `artifacts` (the files in `native/packages/`), `packages` (their directory), `warnings`, `seconds`, and `error` on failure. |
 | What went wrong? | `native/.rahti/build.log` has the whole output without colour codes, and a failed build prints its last 25 lines again at the very end. |
-| Which devices can I use? | `devices --json`: attached devices with `ready`, `model` and `abi`, and the AVDs this machine can start. |
+| Which devices can I use? | `devices --json`: attached devices with `ready`, `model` and `abi`, and the AVDs this machine can start. With neither, `advice`: how to attach a phone or make an emulator on this machine. |
+| There is no device, and no emulator | `dev --target android` starts the server, then says how to get a device and how to go on without one: the same pages in a browser at phone size with `?rahti-native=android`, or `cargo rahti status --visit <path> --screenshot --viewport 400x850`. `doctor` warns about it as `android device`, and never refuses a build for it. |
 | Put the application on a device and keep working | `dev --target android --detach` starts the development server, forwards its port, installs a shell that opens it, and exits. After that an edit is `cargo rahti restart`, and the device follows. See [Development on a device](#development-on-a-device). |
-| Is the device still following? | `status --json`: `dev`, with `serverRunning`, `deviceAttached`, `portForwarded`, `appRunning`, `ready`, and `next` — the command that restores it — when `ready` is false. |
+| Put the application in its Windows window and keep working | `dev --target windows --detach` starts the development server, builds a shell that opens it, opens the window and exits. See [Development in a window](#development-in-a-window). |
+| Is the device, or the window, still following? | `status --json`: `dev.android` with `serverRunning`, `deviceAttached`, `portForwarded`, `appRunning`, `ready`; `dev.windows` with `serverRunning`, `appRunning`, `ready`; and in either, `next` — the command that restores it — when `ready` is false. |
 | What went wrong on the device's page? | `cargo rahti status`: the page on the device reports to the development server like any browser tab, so its console errors, failed RPCs and the compiler's errors are there. |
-| What does the device show? | `screenshot`: the screen as a PNG under `native/.rahti/screenshots/`, and its path. `--json` gives `path`, `serial`, `width`, `height`. |
-| Show me another screen | `open <path>` restarts the application under `dev` on that page, for example `open android/settings`. Then `screenshot`. |
-| What did Android say? | `logs`: what Android logged for the application's process, and its crashes, in `native/.rahti/device.log`, with the last 60 lines printed (`--lines <n>`). A blank or closed application is explained here; a page's own errors are in `cargo rahti status`. |
+| What does the device, or the window, show? | `screenshot`: a PNG under `native/.rahti/screenshots/`, and its path. `--json` gives `path`, `width`, `height`, and `serial` for a device or `pid` for the window. `--target windows` or `--target android` says which when `dev` has both. |
+| Show me another screen | `open <path>` restarts the application under `dev` on that page, for example `open _native/android/settings`. Then `screenshot`. |
+| What did Android say? | `logs`: what Android logged for the application's process, and its crashes, in `native/.rahti/device.log`, with the last 60 lines printed (`--lines <n>`) and, after a crash, the lines that say what it died of. A blank or closed application is explained here; a page's own errors are in `cargo rahti status`. |
+| What did the window's process say? | `logs --target windows`: `native/.rahti/window.log`, the shell's own output, where a panic is. |
 | Does the package itself work on a device? | `build --target android --debug --device <serial\|avd\|emulator>` builds an APK for that device's ABI, installs it, starts the application and exits. An AVD that is not running is booted first. This is the package, application included; `dev` is the fast loop and proves the page, not the package. |
 | Where is the package? | `native/packages/<target>/<profile>/`, and `artifacts` in `build.json`. |
 
@@ -174,9 +191,10 @@ would only wait on the first one's Cargo lock and look hung.
 
 The build does not hold the caller's output open after it ends. Gradle starts
 a daemon that lives for hours, and on Windows a daemon started under an
-inherited pipe kept that pipe open, so an agent's background task never saw
-the build finish. The tooling's output is piped through the build and copied
-to the log instead, and the build exits when the work does.
+inherited pipe keeps that pipe open, which would leave an agent's background
+task waiting for a build that had ended. The tooling's output is piped
+through the build and copied to the log instead, and the build exits when
+the work does.
 
 A debug Android library is built with line tables only
 (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`, for the build's own process):
@@ -193,12 +211,13 @@ excludes:
 | `build.json` | `build`, from the moment it starts | The current or last build: `state`, `pid`, `command`, `started`, `phase`, `phases`, `seconds`, `artifacts`, `packages`, `warnings`, `signing`, `error`. |
 | `build.log` | `build` | That build's whole output, without colour codes. Replaced by the next build. |
 | `emulator.log` | `emulator`, `build --device <avd>` | The output of the last emulator this tool started. |
-| `dev.log` | the application under the Windows `dev` | Development diagnostics, which carry rendered values and URLs. Under the Android `dev` the application runs in the project, and writes the project's own `.rahti/dev.log`. |
-| `dev.json` | the Android `dev` | The session: `serial`, `identifier`, `server`, `deviceUrl`, `port`, `start`, and the `fingerprint` of the shell on the device. Removed by a `build`, which installs a package in its place. |
-| `screenshots/` | `screenshot` | One PNG per call, named `<serial>-<time>.png`. Nothing removes them. |
+| `dev.json` | `dev` | The sessions, by target. `android`: `serial`, `identifier`, `server`, `deviceUrl`, `port`, `start`, and the `fingerprint` of the shell on the device; removed by an Android `build`, which installs a package in its place. `windows`: the window's `pid` and `executable`, and the same server fields. Under `dev` the application runs in the project and writes the project's own `.rahti/dev.log`. |
+| `window.log` | the window `dev --target windows` starts | What the shell's process printed. Appended to, with a line for each start. |
+| `dev-open` | `open --target windows` | The page the window's next launch starts on. Read once and removed by the shell. |
+| `screenshots/` | `screenshot` | One PNG per call, named `<serial>-<time>.png` or `window-<time>.png`. Nothing removes them. |
 | `device.log` | `logs` | What Android logged for the application, and its crashes. Replaced by the next call. |
-| `dev-start.log` | the Android `dev` | The output of `cargo rahti restart`, when `dev` had to start the server. |
-| `dev-server.url` | `dev` and `build` | The address a debug shell opens rather than running the application: set by the Android `dev`, emptied by everything else. The generated `build.rs` reads it. |
+| `dev-start.log` | `dev` | The output of `cargo rahti restart`, when `dev` had to start the server. |
+| `dev-server.url` | `dev` and `build` | The address a debug shell opens rather than running the application: set by `dev`, emptied by `build`. The generated `build.rs` reads it. |
 
 A debug package carries the values `development.env` names, and the build says
 which. Keep it on your own devices.
@@ -208,23 +227,25 @@ which. Keep it on your own devices.
 A package runs the same router and the same pages as the website, so the work
 on one is done against the development server, where a change is applied in
 place instead of built and installed. A browser tab at the package's size and
-a device under `dev --target android` are both windows on that server: the tab
-needs nothing installed, and the device has the real bridge and the real
-screen. The package build is for the last check.
+a device or a window under `native dev` are all views of that server: the tab
+needs nothing installed, and the device and the window have the real bridge
+and the real screen. The package build is for the last check.
 
 Open the package's tree in a browser at the package's size — about 400 by 850
-for a phone, a desktop window for Windows — with the simulated bridge on:
+for a phone, a desktop window for Windows:
 
 ```text
-http://localhost:3000/android?rahti-native=android
-http://localhost:3000/desktop?rahti-native=windows
+http://127.0.0.1:3000/_native/android
+http://127.0.0.1:3000/_native/desktop
 ```
 
-In development mode the dev client then publishes `window.rahtiNative` in
-that tab, with that `platform` and that platform's allowlist, so `has(...)`
-answers as the package would and a component that reads `platform` (Rahti
-UI's `NativeNavigation`) renders its bottom bar or icon rail. It stays on for
-the tab across reloads and navigation; `?rahti-native=off` turns it off.
+In development mode the dev client automatically publishes `window.rahtiNative`
+on `/_native/android` (`platform = "android"`) and `/_native/desktop`
+(`platform = "windows"`), with that platform's allowlist, so `has(...)` answers
+as the package would and a component that reads `platform` (Rahti UI's
+`NativeNavigation`) renders its bottom bar or icon rail. On any other route,
+`?rahti-native=android` or `?rahti-native=windows` turns the simulated bridge
+on for the tab across reloads and navigation; `?rahti-native=off` turns it off.
 
 Each `invoke` is recorded in `.rahti/dev.log` as a `native` entry with the
 command and its payload, listed by `cargo rahti status` and MCP
@@ -242,6 +263,67 @@ exist outside development mode, a release build and a static export never
 contain it, and it never replaces a real bridge, so a package under `native
 dev` keeps its own. `version` reads `simulated`.
 
+### Touch is not simulated
+
+`?rahti-native=android` simulates the bridge and nothing about input. The
+desktop browser is still a mouse browser: a press produces `pointer…` and
+`mouse…` events and never `touchstart`, `touchmove` or `touchend`. A swipe, a
+drag or a long press written with `ontouchstart={…}` therefore does nothing
+in that tab, with no error and nothing in `.rahti/dev.log`: the code is not
+wrong, no touch arrives. Do not debug the handler; change how the gesture is
+written or how the page is opened.
+
+- **Write gestures with pointer events**: `onpointerdown`, `onpointermove`,
+  `onpointerup`, `onpointercancel`. A finger, a pen and a mouse all produce
+  them, so one handler runs in the desktop browser, the emulator and the
+  device. Give the element `touch-action` for the direction the page may
+  still scroll (`pan-y` for a horizontal swipe, `none` for a free drag): a
+  finger that the browser takes for scrolling ends the gesture with
+  `pointercancel`. `setPointerCapture` keeps the moves coming after the
+  pointer leaves the element.
+
+  ```rust
+  html! {
+      <div class="row-wrap">
+          <div
+              class="row"
+              style={"touch-action: pan-y; transform: translateX(" + dx + "px)"}
+              onpointerdown={press(event)}
+              onpointermove={drag(event)}
+              onpointerup={release()}
+              onpointercancel={release()}
+          >
+              "Swipe to archive"
+          </div>
+          <script>r##"
+              const [dx, setDx] = pp.state(0);
+              const from = pp.ref(/** @type {number | null} */ (null));
+
+              function press(event) {
+                  from.current = event.clientX;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+              }
+              function drag(event) {
+                  if (from.current !== null) setDx(event.clientX - from.current);
+              }
+              function release() {
+                  from.current = null;
+                  setDx(0);
+              }
+          "##</script>
+      </div>
+  }
+  ```
+
+- **To exercise code that needs real touch events** (a library that listens
+  for them, multi-touch), turn on the browser's device emulation — the
+  device toolbar of its developer tools, or the mobile viewport preset of a
+  browser an agent drives — and reload the page, so that it loads as a touch
+  device. A press then produces touch events as well as pointer events.
+- **The emulator and a device** are where a gesture is finally proved: its
+  feel under a finger, the system's own edge gestures, and scrolling against
+  it.
+
 Where each kind of change is checked:
 
 | The change touches | Check it in | Why |
@@ -249,6 +331,8 @@ Where each kind of change is checked:
 | Layout, styling, components, a screen at phone or desktop size | The browser, at that size | Same HTML and CSS as the WebView |
 | RPCs, validation, the database, auth, jobs | The browser and the test suite | The same router answers in a package |
 | Forms, lists, state, navigation inside a tree | The browser | PulsePoint behaves the same in the WebView |
+| A swipe, drag or long press written with pointer events | The browser, then the emulator | A mouse produces pointer events; see "Touch is not simulated" |
+| A handler that listens for `touch…` events | The browser with device emulation on, or the emulator | A mouse produces no touch events, with or without `?rahti-native=android` |
 | `NativeNavigation`, anything that reads `platform` or `has(...)` | The browser with `?rahti-native=…` | The simulated bridge answers as the package's would |
 | What a native call is given | The browser with `?rahti-native=…`, then `native` entries in `cargo rahti status` | The call and its payload are recorded |
 | The dialog, notification, haptic, toast or share sheet itself | A device or the emulator | Drawn by the operating system |
@@ -264,7 +348,10 @@ Where each kind of change is checked:
 For a coding agent, this is the order of work: with an emulator or a device,
 `cargo rahti native dev --target android --detach` once, then edit, `cargo
 rahti restart`, and read `cargo rahti status`; without one, the same loop in a
-browser at the package's size with `?rahti-native=android`. Build a package —
+browser at the package's size with `?rahti-native=android` (`dev` and
+`devices` say how to get an emulator, and install nothing themselves). For
+the Windows package it is `dev --target windows --detach` and the same loop.
+Build a package —
 `cargo rahti native build --target android --debug --device emulator` — when
 the change touches what only a package has (the launch screen, storage across
 launches, the embedded database, release behaviour), when someone asks for
@@ -314,7 +401,7 @@ cargo rahti native dev --target android --detach    once
 cargo rahti restart                                  apply it; the device follows
 cargo rahti status                                   what the page on the device reported
 cargo rahti native screenshot                        what the device shows
-cargo rahti native open android/settings             another screen, then screenshot again
+cargo rahti native open _native/android/settings     another screen, then screenshot again
 cargo rahti native logs                              what Android said, and any crash
 cargo rahti native status --json                     is the session still whole?
 ```
@@ -326,9 +413,19 @@ debuggable package lets `adb` write, so a package from `build` cannot be sent
 anywhere. The path is a path of the application — no other site — and
 anything in it that is not a letter, a digit or one of `/-_.~%?=&+,@` has to
 be percent-encoded. The leading slash may be left off, and in Git Bash on
-Windows it has to be: that shell rewrites `/android/settings` into a Windows
-path before any program sees it, so write `open android/settings` there. Tapping and typing on the device are not offered: a flow
-that needs them is driven in a browser, with `cargo rahti status --visit`.
+Windows it has to be: that shell rewrites `/_native/android/settings` into a Windows
+path before any program sees it, so write `open _native/android/settings` there.
+`open` with no path goes back to the page the package starts on.
+Tapping and typing on the device are not offered: a flow that needs them is
+driven in a browser, with `cargo rahti status --visit`.
+
+With no device attached and no emulator on the machine, `dev` still starts the
+server, and then says two things instead of failing bare: how to get a device
+— a phone with USB debugging, or an emulator, with the `sdkmanager` and
+`avdmanager` commands when the SDK's command-line tools are installed and the
+Android Studio steps when they are not — and how to keep working without one,
+in a browser at phone size. It runs none of those commands: an emulator is a
+download of a gigabyte or more, and yours to decide.
 
 `native/.rahti/dev.json` records the session. `status` adds `dev` to its
 report with what holds right now — `serverRunning`, `deviceAttached`,
@@ -350,24 +447,60 @@ It is the fast loop, not the package, and three things differ:
 `dev` puts the shell back. A release build has no development server to open:
 the generated `build.rs` reads the address for the debug profile only.
 
-## Development reload on Windows
+## Development in a window
 
-`dev --target windows` stays running and watches the application as well as
-the generated native shell:
+`cargo rahti native dev --target windows` is the same arrangement without the
+device: the application runs under the development server, and a debug shell
+opens it in the package's window. A save is applied the way it is in a browser
+tab, and the window stays open through it.
 
-| Change | What happens |
-| --- | --- |
-| `src/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, `rahti.config.json`, `.env` | Rebuild and restart the native application. |
-| `public/*.css` | Swap the stylesheet in the existing WebView. |
-| Another file under `public/` | Reload the existing WebView. |
+What it does, in order:
 
-Rust is compiled into the application, so this is restart-based live reload:
-the debug process serves the checkout's `public/` directly, and anything
-compiled restarts the window.
+1. Starts the development server with `cargo rahti restart`, unless one is
+   running.
+2. Builds the debug shell with `cargo build` in `native/`, told to open that
+   server. Once: the next `dev` reuses it, and the window that is open, until
+   `native/` or `rahti.native.json` changes. No installer is made; that is
+   `build`'s.
+3. Starts the window as a process of its own, with what it prints in
+   `native/.rahti/window.log`.
+4. Runs `cargo rahti dev`, which watches the source, until the window is
+   closed or Ctrl+C. With `--detach` it ends here instead and leaves the
+   server running and the window open.
 
-The application is outside `native/`'s deliberately separate Cargo workspace.
-Tauri CLI 2.8 introduced the additional watch folders needed to observe it;
-`doctor` refuses an older CLI and prints the upgrade command.
+The table under [Development on a device](#development-on-a-device) holds for
+the window too: markup is applied at once, a stylesheet is swapped, Rust is
+rebuilt on the server's side and the page reloads, and only a change to
+`native/` or `rahti.native.json` rebuilds the shell — `dev` again closes the
+window, rebuilds it and opens it. The page has the real bridge, for the same
+reason.
+
+```text
+cargo rahti native dev --target windows --detach    once
+# edit
+cargo rahti restart                                  apply it; the window follows
+cargo rahti status                                   what the window's page reported
+cargo rahti native screenshot --target windows       what the window shows
+cargo rahti native open _native/desktop/settings --target windows
+cargo rahti native logs --target windows             what the shell printed, a panic most of all
+cargo rahti native status --json                     is the window still open?
+```
+
+`screenshot` is the window's own drawing of its page, so it is right when
+another window covers it; a minimized window draws nothing and is said to be.
+`open` closes the window and starts it on the page it is given. `--target`
+can be left off while `dev` has one session; with a device and a window both,
+it has to be said.
+
+`status` reports the window's session under `dev.windows`: `serverRunning`,
+`appRunning` (the window's process is still the shell), `ready`, and `next`
+when it is not. A window somebody closed is `appRunning: false`, and `dev
+--target windows --detach` opens it again without building anything.
+
+What differs from the package is what differs on a device: the origin is the
+same on every launch, the data is the project's own rather than the
+installation's, and the embedded server, the session key and the installer
+are not involved. `build --target windows` is the package.
 
 ## Your application has to expose its startup
 
@@ -429,7 +562,13 @@ response header the application sends. `AUTH_SECRET` is not read, not written
 and not stored.
 
 Editing this file and re-running `init` is how the shell learns a new window
-size, version or target.
+size, version or target. Keys the example leaves out:
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `window.resizable` | `true` | Whether the Windows window may be resized. Ignored on Android. |
+| `bundle.icons` | `"native/icons"` | Where the launcher icons live, relative to the project root. The shell reads them from `native/icons/`; leave it as written. |
+| `local` | absent | A `rahti-native` checkout to depend on by path, relative to the project root or absolute, written by `init --local`. For working on the framework itself, and the same checkout the project's own `cargo rahti new --local` named: two copies of one `rahti` version in a dependency graph is a collision cargo refuses. Recorded so every regeneration of `native/Cargo.toml` keeps it. |
 
 ## One application, three route trees
 
@@ -441,11 +580,16 @@ package opens on a tree of its own:
 
 | Tree | URL | For | Build it as |
 | --- | --- | --- | --- |
-| `src/app/` (everything else) | `/…` | Browsers | The website, responsive if it should work in a phone's browser. |
-| `src/app/android/` | `/android/…` | The Android package | An Android application, not a web page: one job per screen, bottom navigation, sheets rather than dialogs, large touch targets, press feedback, the system Back button, pull to refresh on lists. See "Make it feel native". |
-| `src/app/desktop/` | `/desktop/…` | The Windows package | A Windows application, not a web page: dense tables, several panes, a sidebar or menu bar, context menus of its own, keyboard shortcuts. See "Make it feel native". |
+| `src/app/` | `/…` | Browsers | The website, responsive if it should work in a phone's browser. `/android` and `/desktop` stay free for website pages. |
+| `src/native/android/` | `/_native/android/…` | The Android package | An Android application, not a web page: one job per screen, bottom navigation, sheets rather than dialogs, large touch targets, press feedback, the system Back button, pull to refresh on lists. See "Make it feel native". |
+| `src/native/desktop/` | `/_native/desktop/…` | The Windows package | A Windows application, not a web page: dense tables, several panes, a sidebar or menu bar, context menus of its own, keyboard shortcuts. See "Make it feel native". |
 
-One command writes both trees, each with a first page and a root layout that
+Because `_`-prefixed directories inside `src/app/` are private and ignored by
+the router, `/_native/…` can never collide with a website route. Native trees
+are also excluded from static website export (`cargo rahti build --static`),
+and `src/native/<target>/layout.rs` is automatically a document root layout.
+
+One command writes both trees, each with a first screen and a root layout that
 loads the same stylesheet and runtime entry as `src/app/layout.rs`, then the
 tree's own `public/css/android.css` or `public/css/desktop.css` (see "Make it
 feel native"):
@@ -459,7 +603,7 @@ The second line is what points each package at its tree, by recording it as
 `start` in `rahti.native.json`:
 
 ```json
-"start": { "windows": "/desktop", "android": "/android" }
+"start": { "windows": "/_native/desktop", "android": "/_native/android" }
 ```
 
 You do not usually write it. `init` sets an entry when its tree has a page and
@@ -472,7 +616,7 @@ Each tree has its own root layout, so the website's header is not wrapped
 around a phone screen:
 
 ```rust
-// src/app/android/layout.rs
+// src/native/android/layout.rs
 pub const ROOT_LAYOUT: bool = true;
 
 pub fn layout(children: Html) -> Html {
@@ -483,7 +627,7 @@ pub fn layout(children: Html) -> Html {
                 // the same stylesheet and runtime entry as src/app/layout.rs
                 <link href=@{rahti::asset("/css/android.css")} rel="stylesheet" />
             </head>
-            <body><slot /></body>
+            <body>@{children}</body>
         </html>
     }
 }
@@ -492,28 +636,28 @@ pub fn layout(children: Html) -> Html {
 The rules, for whoever adds a screen:
 
 - **A screen for one platform goes in that platform's tree and nowhere else.**
-  "Add orders to the Android app" is `src/app/android/orders/page.rs`, and
+  "Add orders to the Android app" is `src/native/android/orders/page.rs`, and
   cannot break the website or the desktop package.
 - **Logic is written once.** RPCs, queries and validation live in a private
-  `_lib` folder or a module the trees import. A tree holds pages and layouts,
+  `_lib` folder or a module the trees import. A tree holds screens and layouts,
   not rules.
-- **Links stay inside the tree.** A page under `/android` links to
-  `/android/…`.
+- **Links stay inside the tree.** A screen under `/_native/android` links to
+  `/_native/android/…`.
 - **A tree is not a permission.** The same router answers all three, so
-  `/android` answers a browser too. What somebody may see is decided by the
-  session, as everywhere else.
+  `/_native/android` answers a browser too. What somebody may see is decided by
+  the session, as everywhere else.
 
 It is a path, and not something the server works out from the request,
 because a path is true everywhere: with `android.remote` the pages come from
 your deployment, which cannot trust a header saying what is asking. There the
 Android package opens the hosted address at `start.android`:
-`https://app.example.com/android`.
+`https://app.example.com/_native/android`.
 
 ## Make it feel native
 
 A package is an Android application or a Windows application. The website is
-the rest of `src/app/`. Every page under `src/app/android/` and
-`src/app/desktop/` looks, feels and behaves like the platform it runs on, and
+`src/app/`. Every screen under `src/native/android/` and
+`src/native/desktop/` looks, feels and behaves like the platform it runs on, and
 nothing on it gives itself away as a web page: no site header, no text that
 selects under a long press, no browser menu on a right-click, no hover a finger
 cannot do. That is the rule for whoever adds a screen, and for a coding agent
@@ -651,6 +795,15 @@ for one request.
 `RAHTI_PUBLIC_DIR` and `RAHTI_SPILL_DIR` are set to the resolved paths before
 the router is built.
 
+`rahti_native::AppPaths::resolve(identifier)`, which works the directories out
+from the environment rather than being handed them by Tauri, takes four
+variables first where they are set: `RAHTI_NATIVE_DATA_DIR` (data),
+`RAHTI_NATIVE_CONFIG_DIR` (config), `RAHTI_NATIVE_CACHE_DIR` (cache) and
+`RAHTI_NATIVE_RESOURCE_DIR`, where the package's read-only files were
+installed. They are how a test runs a native startup against a temporary
+tree instead of the real one. The generated shell asks Tauri for its
+directories and reads none of them.
+
 ### Static assets
 
 **Your `public/` is compiled into the executable**, and written out to
@@ -760,9 +913,9 @@ work this way.
 ### Android and downloads
 
 An Android WebView drops a download unless the application gives it somewhere
-to go, and Tauri's generated one does not. So a link with `download` on it, or
-a response sent as an attachment, worked in a browser and in the Windows
-package and did nothing on a phone.
+to go, and Tauri's generated one does not: left alone, a link with `download`
+on it, or a response sent as an attachment, works in a browser and in the
+Windows package and does nothing on a phone.
 
 Every Android build therefore wires downloads up. The file is fetched from the
 application's own server, with the WebView's cookies, and saved to the device's
@@ -1172,8 +1325,7 @@ application turns zoom controls on, and the shell does not.
 
 ### Why a global and not `pp.native`
 
-Because a reactive block cannot see `pp.native`, and that was measured rather
-than assumed.
+Because a reactive block cannot see `pp.native`.
 
 A component script runs as the function the client registry compiled for it,
 and PulsePoint supplies the `pp` visible inside it. That `pp` is not
@@ -1181,9 +1333,10 @@ and PulsePoint supplies the `pp` visible inside it. That `pp` is not
 `pp` is not visible. Attaching one and reading it back from a page returns
 `undefined`.
 
-Making `pp.native` work would mean changing the runtime bundle, which Rahti
-does not do. `window` *is* reachable from inside a component script, so the
-bridge is a global, and it is the only one: there is no `pp.native`.
+Making `pp.native` work would put a packaging feature into the runtime every
+application ships, packaged or not, and `pp`'s list of hooks and utilities is
+closed. `window` *is* reachable from inside a component script, so the bridge
+is a global, and it is the only one: there is no `pp.native`.
 
 The bridge is a framework-owned script the shell injects before any page script
 runs. PulsePoint's bundle is not edited, patched or wrapped.

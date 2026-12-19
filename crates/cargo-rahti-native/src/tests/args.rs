@@ -172,7 +172,7 @@ fn a_device_belongs_to_android() {
 }
 
 #[test]
-fn dev_detaches_on_android_and_says_why_not_on_windows() {
+fn dev_stays_unless_told_to_detach_on_either_target() {
     let Command::Dev(dev) = parsed("dev --target android --detach") else {
         panic!("not a dev");
     };
@@ -184,8 +184,14 @@ fn dev_detaches_on_android_and_says_why_not_on_windows() {
     };
     assert!(!dev.detach, "staying is the default");
 
-    let error = refused("dev --target windows --detach");
-    assert!(error.contains("window"), "{error}");
+    let Command::Dev(dev) = parsed("dev --target windows --detach") else {
+        panic!("not a dev");
+    };
+    assert!(dev.detach);
+
+    // A window has no device to name.
+    let error = refused("dev --target windows --device emulator");
+    assert!(error.contains("--device"), "{error}");
 }
 
 // ------------------------------------------------------------- refusals
@@ -354,20 +360,23 @@ fn a_device_can_be_looked_at_sent_to_a_page_and_read() {
     assert_eq!(
         parsed("screenshot --json --device emulator-5554"),
         Command::Screenshot(crate::args::Screenshot {
+            target: None,
             device: Some("emulator-5554".to_string()),
             json: true,
         })
     );
     assert_eq!(
-        parsed("open /android/settings"),
+        parsed("open /_native/android/settings"),
         Command::Open(crate::args::Open {
-            path: "/android/settings".to_string(),
+            path: Some("/_native/android/settings".to_string()),
+            target: None,
             device: None,
         })
     );
     assert_eq!(
         parsed("logs"),
         Command::Logs(crate::args::Logs {
+            target: None,
             device: None,
             lines: 60,
         })
@@ -377,7 +386,43 @@ fn a_device_can_be_looked_at_sent_to_a_page_and_read() {
     };
     assert_eq!(logs.lines, 200);
 
-    assert!(refused("open").contains("needs the page"));
+    // No path: the page the package starts on.
+    let Command::Open(open) = parsed("open") else {
+        panic!("not an open");
+    };
+    assert_eq!(open.path, None);
     assert!(refused("open /a /b").contains("second"));
     assert!(refused("logs --lines many").contains("number"));
+}
+
+#[test]
+fn the_window_is_looked_at_by_naming_the_target() {
+    use rahti_native::Platform;
+
+    let Command::Screenshot(screenshot) = parsed("screenshot --target windows --json") else {
+        panic!("not a screenshot");
+    };
+    assert_eq!(screenshot.target, Some(Platform::Windows));
+    assert!(screenshot.json);
+
+    let Command::Open(open) = parsed("open _native/desktop/settings --target windows") else {
+        panic!("not an open");
+    };
+    assert_eq!(open.target, Some(Platform::Windows));
+    assert_eq!(open.path.as_deref(), Some("_native/desktop/settings"));
+
+    let Command::Logs(logs) = parsed("logs --target android") else {
+        panic!("not logs");
+    };
+    assert_eq!(logs.target, Some(Platform::Android));
+
+    // A window and a device are two answers to one question.
+    for command in [
+        "screenshot --target windows --device emulator-5554",
+        "open / --target windows --device emulator-5554",
+        "logs --target windows --device emulator-5554",
+    ] {
+        let error = refused(command);
+        assert!(error.contains("Drop one"), "{command}: {error}");
+    }
 }

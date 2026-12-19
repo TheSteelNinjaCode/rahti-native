@@ -40,23 +40,6 @@ impl Drop for Fixture {
     }
 }
 
-#[test]
-fn windows_watches_application_code_but_leaves_public_to_rahti() {
-    let fixture = Fixture::new();
-    let watched = crate::run::application_watch_folders(&fixture.project());
-
-    assert!(watched.contains(&fixture.0.join("src")));
-    assert!(watched.contains(&fixture.0.join("Cargo.toml")));
-    assert!(watched.contains(&fixture.0.join("Cargo.lock")));
-    assert!(watched.contains(&fixture.0.join("rahti.config.json")));
-    assert!(watched.contains(&fixture.0.join(".env")));
-    assert!(!watched.contains(&fixture.0.join("public")));
-    assert!(
-        !watched.contains(&fixture.0.join("build.rs")),
-        "missing paths are ignored"
-    );
-}
-
 /// What decides whether a debug shell opens the development server. `build`
 /// states it as firmly as `dev` does, so a package cannot inherit `dev`'s.
 #[test]

@@ -37,12 +37,13 @@ disagrees with `native-packaging.md` or the code, it is the one to correct.
 | `args.rs` | Every command and flag. Hand-parsed; `main.rs` holds the `--help` text, which must list the same flags. |
 | `init.rs`, `shell.rs` | `init`, and every generated file: `native/` templates, including its README and `.gitignore`. |
 | `doctor.rs` | Prerequisite checks, `--json`, and where the SDK, NDK, JDK, `adb` and `cargo tauri` are found. |
-| `run.rs` | The Windows `dev`, and `build`: the Android patches (with `launch_screen.rs`, `downloads.rs`), signing, the build's environment, and copying packages to `native/packages/`. |
-| `dev.rs` | The Android `dev`: the framework's development server, `adb reverse`, the debug shell that opens it (built once, by fingerprint), `dev.json`, and the session in `status`. |
+| `run.rs` | `build`: the Android patches (with `launch_screen.rs`, `downloads.rs`), signing, the build's environment, and copying packages to `native/packages/`. |
+| `dev.rs` | The Android `dev`, and what both targets share: the framework's development server, `adb reverse`, the debug shell that opens it (built once, by fingerprint), `dev.json` by target, and the sessions in `status`. |
+| `window.rs` | The Windows `dev`: the debug shell built with `cargo build`, the window started as its own process and known by pid and image name, and its `screenshot`, `open` and `logs`. |
 | `progress.rs` | `build.json` and `build.log` while a build runs, the concurrent-build guard, `status`, and the piped child output. |
 | `android_bridge.rs` | `RahtiBridge.kt` (toast, share, push token), the notification icon, and push's Gradle wiring. |
-| `inspect.rs` | `screenshot`, `open` and `logs`: a device's screen as a PNG, the `dev` shell restarted on a page, and Android's log and crashes for the application. |
-| `devices.rs` | `devices`, `emulator`, and turning `--device` (serial, AVD or `emulator`) into a ready serial. |
+| `inspect.rs` | `screenshot`, `open` and `logs`: which target they mean, a device's screen as a PNG, the `dev` shell restarted on a page, and Android's log and crashes for the application. |
+| `devices.rs` | `devices`, `emulator`, turning `--device` (serial, AVD or `emulator`) into a ready serial, and what a machine with no device is told. |
 | `release_key.rs` | The machine's own Android release key, outside the project. |
 | `icons.rs` | `icon`. |
 | `schema.rs` | `rahti.native.schema.json`. |
@@ -142,8 +143,12 @@ Tests live in `src/tests/`, one file per module.
     a build's output. So:
     - Every command ends on its own. Nothing an agent needs may require a
       session that stays running: `dev --target android --detach` puts a
-      device on the development server and ends, `build --device` installs
-      the package, and `dev` without `--detach` is the one that stays.
+      device on the development server and ends, `dev --target windows
+      --detach` does the same with the window, `build --device` installs the
+      package, and `dev` without `--detach` is the one that stays.
+    - `dev` runs the application under the framework's development server
+      and builds only a shell that opens it, on both targets. An edit never
+      rebuilds a package, and nothing brings `cargo tauri dev` back.
     - What a command concludes is readable without a terminal: `doctor
       --json`, `devices --json`, `status --json`, `screenshot --json`, and
       `native/.rahti/build.json`, which is written when a build *starts*
@@ -178,7 +183,7 @@ Tests live in `src/tests/`, one file per module.
     command, and tells the launch screen `#offline` when it does not.
 
 17. A package opens on its platform's own route tree: `start.windows`
-    (`/desktop`) and `start.android` (`/android`), with `/` left to the
+    (`/_native/desktop`) and `start.android` (`/_native/android`), with `/` left to the
     website. It is a path and never a signal the server reads, because an
     `android.remote` deployment cannot trust one. `init` sets an entry nobody
     set when the tree has a page, `doctor` warns when a `start` has no page,

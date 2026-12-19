@@ -81,8 +81,8 @@ pub struct Dev {
     pub target: Platform,
     /// Which device or emulator, on Android: a serial, an AVD or `emulator`.
     pub device: Option<String>,
-    /// Android: leave the development server running and end, rather than
-    /// stay and watch the source.
+    /// Leave the development server running, and the device or the window
+    /// following it, and end, rather than stay and watch the source.
     pub detach: bool,
 }
 
@@ -125,6 +125,9 @@ pub struct Emulator {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Screenshot {
+    /// The device or the window. Without one: whichever `dev` has a session
+    /// for.
+    pub target: Option<Platform>,
     /// Which device. Without one: the one `dev` is using, or the only one
     /// attached.
     pub device: Option<String>,
@@ -133,13 +136,16 @@ pub struct Screenshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Open {
-    /// A path inside the application, such as `/android/settings`.
-    pub path: String,
+    /// A path inside the application, such as `_native/android/settings`. Without
+    /// one: the page the package starts on.
+    pub path: Option<String>,
+    pub target: Option<Platform>,
     pub device: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Logs {
+    pub target: Option<Platform>,
     pub device: Option<String>,
     /// How many of the last lines to print. The file has all of them.
     pub lines: usize,
@@ -355,17 +361,6 @@ fn parse_dev(args: &[&str]) -> Result<Command, String> {
         );
     }
 
-    // Refused rather than ignored: the Windows `dev` is the window, and it
-    // would stay open after a command that said it had ended.
-    if detach && target != Platform::Android {
-        return Err(
-            "`--detach` leaves an Android device following the development server, and \
-             `--target windows` is a window that stays open.\n  Drop it, or use `--target \
-             android`."
-                .to_string(),
-        );
-    }
-
     Ok(Command::Dev(Dev {
         target,
         device,
@@ -505,6 +500,7 @@ fn parse_screenshot(args: &[&str]) -> Result<Command, String> {
     let mut i = 0;
     while i < args.len() {
         match args[i] {
+            "--target" => screenshot.target = Some(target(args, &mut i)?),
             "--device" => screenshot.device = Some(value(args, &mut i, "--device")?),
             "--json" => screenshot.json = true,
             "--help" | "-h" => return Ok(Command::Help),
@@ -512,15 +508,18 @@ fn parse_screenshot(args: &[&str]) -> Result<Command, String> {
         }
         i += 1;
     }
+    device_is_androids(screenshot.target, screenshot.device.as_deref())?;
     Ok(Command::Screenshot(screenshot))
 }
 
 fn parse_open(args: &[&str]) -> Result<Command, String> {
     let mut path = None;
     let mut device = None;
+    let mut platform = None;
     let mut i = 0;
     while i < args.len() {
         match args[i] {
+            "--target" => platform = Some(target(args, &mut i)?),
             "--device" => device = Some(value(args, &mut i, "--device")?),
             "--help" | "-h" => return Ok(Command::Help),
             flag if flag.starts_with('-') => return Err(unknown(flag, "open")),
@@ -531,20 +530,24 @@ fn parse_open(args: &[&str]) -> Result<Command, String> {
         }
         i += 1;
     }
-    let path = path.ok_or_else(|| {
-        "`open` needs the page to open.\n  cargo rahti native open android/settings".to_string()
-    })?;
-    Ok(Command::Open(Open { path, device }))
+    device_is_androids(platform, device.as_deref())?;
+    Ok(Command::Open(Open {
+        path,
+        target: platform,
+        device,
+    }))
 }
 
 fn parse_logs(args: &[&str]) -> Result<Command, String> {
     let mut logs = Logs {
+        target: None,
         device: None,
         lines: 60,
     };
     let mut i = 0;
     while i < args.len() {
         match args[i] {
+            "--target" => logs.target = Some(target(args, &mut i)?),
             "--device" => logs.device = Some(value(args, &mut i, "--device")?),
             "--lines" => {
                 let raw = value(args, &mut i, "--lines")?;
@@ -557,7 +560,20 @@ fn parse_logs(args: &[&str]) -> Result<Command, String> {
         }
         i += 1;
     }
+    device_is_androids(logs.target, logs.device.as_deref())?;
     Ok(Command::Logs(logs))
+}
+
+/// `--device` with `--target windows` is two answers to one question.
+fn device_is_androids(target: Option<Platform>, device: Option<&str>) -> Result<(), String> {
+    if device.is_some() && target == Some(Platform::Windows) {
+        return Err(
+            "`--device` names an Android device, and `--target windows` is the window on \
+             this machine.\n  Drop one of them."
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 fn push_target(targets: &mut Vec<&'static str>, name: &'static str) {
