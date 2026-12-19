@@ -84,7 +84,10 @@ Tests live in `src/tests/`, one file per module.
    list by default and needs no key. Their text is the page's, so it is cut by
    `rahti_native::dialog_text` and its siblings and nothing acts on it; the
    plugins behind them are called from the shell's Rust and granted to no
-   page. A command one platform lacks sets `only`, and the bridge does not
+   page, with one exception that only reads:
+   `notification:allow-is-permission-granted`, which the notification
+   plugin's own script calls on every page load on Android and which answers
+   the boolean `notification_permission` already gives. A command one platform lacks sets `only`, and the bridge does not
    offer it elsewhere. What Tauri has no plugin for on Android (`toast`,
    `share`, `push_token`) goes through `RahtiBridge.kt`, a Tauri Android
    plugin `android_bridge.rs` writes and the shell registers by name; a

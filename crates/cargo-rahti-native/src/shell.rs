@@ -112,8 +112,9 @@ tauri = {{ version = "2", features = [] }}
 # hands a URL to the user's own browser; `dialog` opens the platform file
 # picker and the operating system's message dialogs; `notification` posts a
 # notification and asks for the permission to. They are called from the
-# commands in `src/lib.rs`, in Rust: `capabilities/default.json` grants a page
-# none of their own commands.
+# commands in `src/lib.rs`, in Rust. Of the notification plugin's own commands
+# `capabilities/default.json` grants a page one, which only reads: whether
+# notifications are allowed, which the plugin's script asks on every load.
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
@@ -453,6 +454,14 @@ fn permissions() -> String {
     )
 }
 
+/// `notification:allow-is-permission-granted` is the one command of the
+/// notification plugin a page is given, and it is given because the plugin
+/// asks it by itself: its own script runs on every page load on Android and
+/// calls it. Refused, that is an unhandled rejection on every page, which the
+/// development server records as the page's error. It answers one boolean,
+/// the one `notification_permission` already tells a page. Posting a
+/// notification and asking for the permission stay in the shell's Rust.
+///
 /// `"windows": []` is not an oversight.
 ///
 /// The window is created in Rust, after the server has bound, because its URL
@@ -471,6 +480,7 @@ fn capabilities() -> String {
     "core:default",
     "opener:allow-open-url",
     "dialog:allow-open",
+    "notification:allow-is-permission-granted",
     "allow-rahti-native-commands"
   ]
 }

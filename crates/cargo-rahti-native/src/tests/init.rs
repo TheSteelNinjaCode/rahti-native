@@ -868,7 +868,7 @@ fn every_command_on_the_allowlist_is_routed_and_permitted() {
 }
 
 #[test]
-fn the_plugins_are_called_from_rust_and_granted_to_no_page() {
+fn the_plugins_are_called_from_rust_and_a_page_may_only_read_one_boolean() {
     let manifest = shell_file(None, "native/Cargo.toml");
     assert!(manifest.contains("tauri-plugin-notification = \"2\""));
     // A desktop build does not compile what only a phone has.
@@ -885,7 +885,9 @@ fn the_plugins_are_called_from_rust_and_granted_to_no_page() {
     // way: an XSS cannot call a plugin command nobody listed.
     let capabilities = shell_file(None, "native/capabilities/default.json");
     for plugin in [
-        "notification:",
+        "notification:default",
+        "notification:allow-notify",
+        "notification:allow-request-permission",
         "haptics:",
         "dialog:allow-message",
         "dialog:allow-confirm",
@@ -895,6 +897,16 @@ fn the_plugins_are_called_from_rust_and_granted_to_no_page() {
             "{plugin} is granted to pages"
         );
     }
+
+    // The one exception reads a boolean and does nothing: the notification
+    // plugin's own script asks it on every page load, and a refusal is an
+    // unhandled rejection on every page.
+    assert!(capabilities.contains("\"notification:allow-is-permission-granted\""));
+    assert_eq!(
+        capabilities.matches("notification:").count(),
+        1,
+        "{capabilities}"
+    );
 }
 
 #[test]

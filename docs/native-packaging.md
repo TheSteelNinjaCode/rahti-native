@@ -1051,8 +1051,12 @@ async function orderReady(order) {
 They are safe for a page that has been compromised in the way the rest of the
 allowlist is: the text is the page's and may mislead, so nothing acts on what
 a dialog said and the page learns one boolean. The plugins behind them are
-called from the shell's Rust, and `capabilities/default.json` grants a page
-none of their own commands.
+called from the shell's Rust. Of the notification plugin's own commands,
+`capabilities/default.json` grants a page one:
+`notification:allow-is-permission-granted`, which answers the same boolean
+`notification_permission` does. The plugin's own script asks it on every page
+load on Android, and a refusal there is an unhandled rejection on every page.
+Posting a notification and asking for the permission are not granted.
 
 What is deliberately not here, because a web page already has it: copying to the clipboard (`navigator.clipboard.writeText`),
 whether the device is online (`navigator.onLine`), and choosing a file to
