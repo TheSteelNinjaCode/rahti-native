@@ -29,7 +29,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use rahti_native::{DatabaseMode, NativeConfig, NativeError, Platform};
+use rahti_native::{NativeConfig, NativeError, Platform};
 
 use crate::args::{AndroidAbi, AndroidFormat, Build, Dev};
 use crate::doctor;
@@ -37,62 +37,44 @@ use crate::progress::Progress;
 use crate::project::Project;
 
 pub fn dev(project: &Project, config: &NativeConfig, args: &Dev) -> Result<(), NativeError> {
-    prepare(project, config, args.target, false)?;
-
-    let mut command = doctor::cargo_tauri(match args.target {
-        Platform::Android => &["android", "dev"],
-        _ => &["dev"],
-    });
-    command.current_dir(project.native_dir());
-    add_application_watch_folders(&mut command, project, args.target);
-
-    if let Some(device) = &args.device {
-        command.arg(device);
-    }
-
-    // In this order: the JDK has to suit the Gradle version the generated
-    // project pins, so that project has to exist first.
+    // Android runs the application on this machine and shows it on the
+    // device: see `crate::dev`.
     if args.target == Platform::Android {
-        ensure_android_project(project, config, false)?;
-        android_environment(&mut command, project)?;
-        forward_database_port(project, config);
+        return crate::dev::android(project, config, args);
     }
+
+    prepare(project, config, args.target, false)?;
+    set_dev_server(project, None)?;
+
+    let mut command = doctor::cargo_tauri(&["dev"]);
+    command.current_dir(project.native_dir());
+    add_application_watch_folders(&mut command, project);
 
     println!("  running {}", describe(&command));
     println!();
     execute(command, "dev")
 }
 
-/// Make a database on this machine reachable from every attached device.
+/// Where a debug shell is told which development server to open.
 ///
-/// `localhost` on a device is the device. `adb reverse` is the one route that
-/// works on an emulator and on a phone alike. Best effort, because no device
-/// may be attached yet, and an emulator has its own alias for this machine to
-/// fall back on.
-fn forward_database_port(project: &Project, config: &NativeConfig) {
-    if config.database.mode != DatabaseMode::Remote {
-        return;
-    }
-    let url = project.env_value("DATABASE_URL").unwrap_or_default();
-    let Some(port) = rahti_native::loopback_database_port(&url) else {
-        return;
-    };
-    let Ok(devices) = Command::new(doctor::adb()).arg("devices").output() else {
-        return;
-    };
+/// The generated `build.rs` reads it: an address makes the shell open the
+/// application running on this machine, and an empty file makes it run its
+/// own. Written only when it changes, because Cargo rebuilds the shell when
+/// the file does.
+pub(crate) fn dev_server_file(project: &Project) -> PathBuf {
+    project.native_dir().join(".rahti/dev-server.url")
+}
 
-    let forward = format!("tcp:{port}");
-    for serial in attached_devices(&String::from_utf8_lossy(&devices.stdout)) {
-        let forwarded = Command::new(doctor::adb())
-            .args(["-s", serial, "reverse", &forward, &forward])
-            .output()
-            .is_ok_and(|output| output.status.success());
-        if forwarded {
-            println!("  database: forwarded port {port} to {serial}");
-        } else {
-            println!("  database: could not forward port {port} to {serial}");
-        }
+pub(crate) fn set_dev_server(project: &Project, url: Option<&str>) -> Result<(), NativeError> {
+    let path = dev_server_file(project);
+    let wanted = url.unwrap_or_default();
+    if std::fs::read_to_string(&path).is_ok_and(|current| current.trim() == wanted) {
+        return Ok(());
     }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| NativeError::io("dev", parent, e))?;
+    }
+    std::fs::write(&path, wanted).map_err(|e| NativeError::io("dev", &path, e))
 }
 
 /// The serials in `adb devices` output that are ready to take a command.
@@ -116,17 +98,17 @@ pub(crate) fn attached_devices(output: &str) -> Vec<&str> {
 /// path dependency to watch above it. Without these explicit paths, editing a
 /// page or component leaves the running native application unchanged.
 ///
-/// Windows does not watch `public/` here: the embedded Rahti server serves the
-/// checkout directly and swaps CSS or reloads the WebView itself. Android
-/// cannot read a host path, so a public-asset change has to rebuild, reinstall
-/// and restart the debug application with a new embedded asset tree.
-fn add_application_watch_folders(command: &mut Command, project: &Project, target: Platform) {
-    for path in application_watch_folders(project, target) {
+/// `public/` is not watched: the embedded Rahti server serves the checkout
+/// directly and swaps CSS or reloads the WebView itself. This is the Windows
+/// `dev`; Android's watches nothing here, because its application runs on
+/// this machine under `cargo rahti dev`.
+fn add_application_watch_folders(command: &mut Command, project: &Project) {
+    for path in application_watch_folders(project) {
         command.arg("--additional-watch-folders").arg(path);
     }
 }
 
-pub(crate) fn application_watch_folders(project: &Project, target: Platform) -> Vec<PathBuf> {
+pub(crate) fn application_watch_folders(project: &Project) -> Vec<PathBuf> {
     let mut candidates = vec![
         project.root.join("src"),
         project.root.join("Cargo.toml"),
@@ -136,20 +118,47 @@ pub(crate) fn application_watch_folders(project: &Project, target: Platform) -> 
         project.root.join(".env"),
     ];
 
-    if target == Platform::Android {
-        candidates.push(project.root.join("public"));
-    }
-
     candidates.retain(|path| path.exists());
     candidates
 }
 
 pub fn build(project: &Project, config: &NativeConfig, args: &Build) -> Result<(), NativeError> {
-    let progress = Progress::start(project, &invocation(args))?;
+    build_as(project, config, args, None)
+}
+
+/// The debug package `dev` puts on a device: the shell alone, told to open
+/// the development server at `server` rather than run the application.
+pub(crate) fn build_dev_shell(
+    project: &Project,
+    config: &NativeConfig,
+    serial: &str,
+    server: &str,
+) -> Result<(), NativeError> {
+    let args = Build {
+        target: Platform::Android,
+        format: None,
+        debug: true,
+        abi: None,
+        device: Some(serial.to_string()),
+    };
+    build_as(project, config, &args, Some(server))
+}
+
+fn build_as(
+    project: &Project,
+    config: &NativeConfig,
+    args: &Build,
+    dev_server: Option<&str>,
+) -> Result<(), NativeError> {
+    let command = match dev_server {
+        Some(_) => invocation(args).replacen("build", "dev", 1),
+        None => invocation(args),
+    };
+    let progress = Progress::start(project, &command)?;
     let progress = Arc::new(Mutex::new(progress));
     let log = crate::progress::log_path(project);
 
-    let result = build_phases(project, config, args, &progress, &log);
+    let result = build_phases(project, config, args, dev_server, &progress, &log);
 
     let mut progress = progress.lock().unwrap_or_else(|e| e.into_inner());
     let summary = progress.finish(result.as_ref().err());
@@ -202,6 +211,7 @@ fn build_phases(
     project: &Project,
     config: &NativeConfig,
     args: &Build,
+    dev_server: Option<&str>,
     progress: &Arc<Mutex<Progress>>,
     log: &Path,
 ) -> Result<(), NativeError> {
@@ -209,6 +219,12 @@ fn build_phases(
     set_phase(progress, "prepare");
     let mut warnings = prepare(project, config, args.target, !args.debug)?;
     warnings.extend(debug_credentials(project, config, args));
+    // A package from `build` runs its own application, whatever `dev` built
+    // last: stated on every build, so one cannot inherit the other's.
+    set_dev_server(project, dev_server)?;
+    if dev_server.is_none() && args.target == Platform::Android {
+        crate::dev::forget(project);
+    }
 
     // A build that succeeds says nothing about what it could not do, so what
     // `doctor` warned about is said here, ahead of Tauri's own output.
@@ -325,6 +341,9 @@ fn build_phases(
 
     let mut report = build_report(args, abi, &artifacts, &warnings, false);
     report["device"] = serial.clone().into();
+    if let Some(server) = dev_server {
+        report["devServer"] = server.into();
+    }
     report["packages"] = serde_json::json!(packages_dir(project, args.target, args.debug));
     if let Some(signer) = &signer {
         report["signing"] = signer.to_json();
@@ -372,7 +391,7 @@ fn debug_credentials(
 // --------------------------------------------------------------- device
 
 /// The ABI of an attached device.
-fn device_abi(device: &str) -> Result<AndroidAbi, NativeError> {
+pub(crate) fn device_abi(device: &str) -> Result<AndroidAbi, NativeError> {
     let attached = Command::new(doctor::adb())
         .arg("devices")
         .output()
@@ -451,7 +470,7 @@ fn install_on_device(
 }
 
 /// One `adb` command on one device, with its own words if it fails.
-fn adb_on(device: &str, what: &str, args: &[&str]) -> Result<(), NativeError> {
+pub(crate) fn adb_on(device: &str, what: &str, args: &[&str]) -> Result<(), NativeError> {
     let output = Command::new(doctor::adb())
         .args(["-s", device])
         .args(args)
@@ -476,7 +495,7 @@ fn adb_on(device: &str, what: &str, args: &[&str]) -> Result<(), NativeError> {
 /// Everything that has to be true before an expensive command starts.
 ///
 /// Returns what did not stop the build but should be said.
-fn prepare(
+pub(crate) fn prepare(
     project: &Project,
     config: &NativeConfig,
     target: Platform,

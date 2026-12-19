@@ -66,7 +66,7 @@ pub(crate) fn attached() -> Vec<Attached> {
 }
 
 /// One `adb` command's stdout, or `None` if it could not run or failed.
-fn adb(args: &[&str]) -> Option<String> {
+pub(crate) fn adb(args: &[&str]) -> Option<String> {
     let output = Command::new(doctor::adb())
         .args(args)
         .stdin(Stdio::null())

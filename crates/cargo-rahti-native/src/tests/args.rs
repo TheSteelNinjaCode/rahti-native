@@ -171,6 +171,23 @@ fn a_device_belongs_to_android() {
     assert!(error.contains("Android"), "{error}");
 }
 
+#[test]
+fn dev_detaches_on_android_and_says_why_not_on_windows() {
+    let Command::Dev(dev) = parsed("dev --target android --detach") else {
+        panic!("not a dev");
+    };
+    assert!(dev.detach);
+    assert_eq!(dev.device, None);
+
+    let Command::Dev(dev) = parsed("dev --target android") else {
+        panic!("not a dev");
+    };
+    assert!(!dev.detach, "staying is the default");
+
+    let error = refused("dev --target windows --detach");
+    assert!(error.contains("window"), "{error}");
+}
+
 // ------------------------------------------------------------- refusals
 
 #[test]

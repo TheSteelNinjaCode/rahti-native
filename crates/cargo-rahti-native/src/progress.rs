@@ -311,6 +311,13 @@ pub fn status(project: &Project, args: &crate::args::Status) -> Result<(), Nativ
         std::thread::sleep(Duration::from_secs(2));
     };
 
+    // The Android `dev` session, as it is now rather than as it was recorded.
+    let mut report = report;
+    let session = crate::dev::status(project);
+    if let Some(session) = &session {
+        report["dev"] = session.clone();
+    }
+
     if args.json {
         println!(
             "{}",
@@ -318,6 +325,9 @@ pub fn status(project: &Project, args: &crate::args::Status) -> Result<(), Nativ
         );
     } else {
         print_status(&report);
+        if let Some(session) = &session {
+            crate::dev::print_status(session);
+        }
     }
 
     match report["state"].as_str() {

@@ -76,8 +76,11 @@ pub struct Icon {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dev {
     pub target: Platform,
-    /// Which device or emulator, on Android.
+    /// Which device or emulator, on Android: a serial, an AVD or `emulator`.
     pub device: Option<String>,
+    /// Android: leave the development server running and end, rather than
+    /// stay and watch the source.
+    pub detach: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,12 +303,14 @@ fn hex_colour(value: &str) -> bool {
 fn parse_dev(args: &[&str]) -> Result<Command, String> {
     let mut platform = None;
     let mut device = None;
+    let mut detach = false;
     let mut i = 0;
 
     while i < args.len() {
         match args[i] {
             "--target" => platform = Some(target(args, &mut i)?),
             "--device" => device = Some(value(args, &mut i, "--device")?),
+            "--detach" => detach = true,
             "--help" | "-h" => return Ok(Command::Help),
             other => return Err(unknown(other, "dev")),
         }
@@ -321,7 +326,22 @@ fn parse_dev(args: &[&str]) -> Result<Command, String> {
         );
     }
 
-    Ok(Command::Dev(Dev { target, device }))
+    // Refused rather than ignored: the Windows `dev` is the window, and it
+    // would stay open after a command that said it had ended.
+    if detach && target != Platform::Android {
+        return Err(
+            "`--detach` leaves an Android device following the development server, and \
+             `--target windows` is a window that stays open.\n  Drop it, or use `--target \
+             android`."
+                .to_string(),
+        );
+    }
+
+    Ok(Command::Dev(Dev {
+        target,
+        device,
+        detach,
+    }))
 }
 
 fn parse_build(args: &[&str]) -> Result<Command, String> {

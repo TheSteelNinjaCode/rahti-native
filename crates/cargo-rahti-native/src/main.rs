@@ -23,6 +23,7 @@
 
 mod android_bridge;
 mod args;
+mod dev;
 mod devices;
 mod doctor;
 mod downloads;
@@ -180,7 +181,9 @@ USAGE:
     cargo rahti native init [options]
     cargo rahti native doctor [--target <target>] [--release] [--json]
     cargo rahti native icon <image> [--background <colour>]
-    cargo rahti native dev --target <target> [--device <name>]
+    cargo rahti native dev --target windows
+    cargo rahti native dev --target android [--device <serial|avd|emulator>]
+                           [--detach]
     cargo rahti native build --target <target> [--format apk|aab] [--debug]
                              [--abi <abi>] [--device <serial|avd|emulator>]
     cargo rahti native status [--wait] [--timeout <seconds>] [--json]
@@ -247,10 +250,28 @@ ICON:
                        White by default.
 
 DEV:
-    Builds and launches the application in a WebView, with development
-    diagnostics on.
+    Windows builds and launches the application in a window, with development
+    diagnostics on, and stays until the window closes.
 
-    --device <name>    Which Android device or emulator.
+    Android runs the application on this machine and shows it on the device,
+    so an edit never rebuilds the package. It starts the development server
+    (`cargo rahti restart`) unless one is running, forwards its port to the
+    device with `adb reverse`, and installs a debug shell that opens it. The
+    shell is built once and again only when native/ or rahti.native.json
+    changes. Then it runs `cargo rahti dev`, which applies each save, and the
+    device follows: markup at once, a stylesheet in place, Rust when the new
+    server is up, a compile error over the page. The bridge is the real one.
+    It is not the package: `build --device` still proves that.
+
+    --device <d>       An `adb devices` serial, an AVD name, or `emulator`.
+                       Without it: the only attached device, or the emulator,
+                       which is started if it is not running.
+    --detach           End once the device shows the application, and leave
+                       the server running. For agents: after it, an edit is
+                       `cargo rahti restart`, the device's page errors are in
+                       `cargo rahti status`, and `cargo rahti native status`
+                       says whether the session still holds. The session is
+                       recorded in native/.rahti/dev.json.
 
 BUILD:
     Windows produces an NSIS .exe installer and an .msi. Android produces an
@@ -271,8 +292,8 @@ BUILD:
                        running emulator, or the only AVD). An AVD that is not
                        running is booted first. Builds an APK for that
                        device's ABI, installs it and starts the application,
-                       then exits. `dev` is the same for a session that stays
-                       running.
+                       then exits. This is the package itself, application
+                       included; `dev` is the fast loop.
 
     While it runs, native/.rahti/build.json says `state: running`, the phase
     and the process; at the end, how long each phase took. The full output is
@@ -281,7 +302,10 @@ BUILD:
 
 STATUS:
     What the current or last build is doing or did, from build.json. Exits
-    zero only for a build that succeeded.
+    zero only for a build that succeeded. After an Android `dev`, also the
+    session: whether the server runs, the device is attached, the port is
+    forwarded and the application is running, and the command that restores
+    whichever does not hold (`dev` in the JSON, with `ready` and `next`).
 
     --wait             Wait for a running build to end first.
     --timeout <s>      Stop waiting after this many seconds (implies --wait).

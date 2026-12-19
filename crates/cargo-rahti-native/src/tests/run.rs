@@ -43,7 +43,7 @@ impl Drop for Fixture {
 #[test]
 fn windows_watches_application_code_but_leaves_public_to_rahti() {
     let fixture = Fixture::new();
-    let watched = crate::run::application_watch_folders(&fixture.project(), Platform::Windows);
+    let watched = crate::run::application_watch_folders(&fixture.project());
 
     assert!(watched.contains(&fixture.0.join("src")));
     assert!(watched.contains(&fixture.0.join("Cargo.toml")));
@@ -57,13 +57,32 @@ fn windows_watches_application_code_but_leaves_public_to_rahti() {
     );
 }
 
+/// What decides whether a debug shell opens the development server. `build`
+/// states it as firmly as `dev` does, so a package cannot inherit `dev`'s.
 #[test]
-fn android_rebuilds_when_an_embedded_public_asset_changes() {
+fn the_development_server_is_stated_and_taken_back() {
     let fixture = Fixture::new();
-    let watched = crate::run::application_watch_folders(&fixture.project(), Platform::Android);
+    let project = fixture.project();
+    let file = crate::run::dev_server_file(&project);
 
-    assert!(watched.contains(&fixture.0.join("src")));
-    assert!(watched.contains(&fixture.0.join("public")));
+    crate::run::set_dev_server(&project, Some("http://127.0.0.1:3000")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "http://127.0.0.1:3000"
+    );
+
+    // Cargo rebuilds the shell when this file changes, so the same address
+    // twice must not touch it.
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    crate::run::set_dev_server(&project, Some("http://127.0.0.1:3000")).unwrap();
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().modified().unwrap(),
+        written
+    );
+
+    crate::run::set_dev_server(&project, None).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
 }
 
 #[test]

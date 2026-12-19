@@ -208,6 +208,7 @@ const DEVELOPMENT_ENV: &[&str] = &[__DEVELOPMENT_ENV__];
 
 fn main() {
     write_development_env();
+    development_server();
 
     // `public/` is outside this shell package. Cargo would otherwise consider
     // the embedded include_dir current after an asset-only edit.
@@ -258,6 +259,25 @@ fn write_development_env() {
         selected,
     )
     .expect("the build directory is writable");
+}
+
+// `cargo rahti native dev` runs the application on the development machine and
+// has this shell open it there, so an edit never rebuilds the package. It
+// leaves that server's address in `.rahti/dev-server.url`; `build` leaves the
+// file empty. A file rather than an environment variable, because a Gradle
+// daemon started earlier does not have this build's environment. A release
+// build never reads it.
+fn development_server() {
+    let path = std::path::Path::new(".rahti/dev-server.url");
+    println!("cargo:rerun-if-changed={}", path.display());
+    if std::env::var("PROFILE").as_deref() != Ok("debug") {
+        return;
+    }
+    let url = std::fs::read_to_string(path).unwrap_or_default();
+    let url = url.trim();
+    if !url.is_empty() {
+        println!("cargo:rustc-env=RAHTI_NATIVE_DEV_SERVER={url}");
+    }
 }
 
 // A change detector, not a security digest. Stable ordering and hashing both
@@ -500,6 +520,12 @@ fn lib_rs(project: &Project, config: &NativeConfig) -> String {
 //! of that: it opens the hosted application, by way of the bundled start page
 //! in `dist/`, which goes there once it answers and says so when it does not.
 //! That origin is granted no native command.
+//!
+//! ## Under `cargo rahti native dev`
+//!
+//! A debug build made by `dev` for Android runs none of it either: the window
+//! opens the application running on the development machine (`DEV_SERVER`),
+//! with the whole bridge, so an edit reaches the device without a rebuild.
 
 use std::time::Duration;
 
@@ -574,6 +600,18 @@ const START_PATH: &str = {start_windows};
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 const ANDROID_REMOTE: Option<&str> = {remote};
 
+/// The application's development server on the machine that built this, when
+/// `cargo rahti native dev` built it: `http://127.0.0.1:<port>`, which `adb
+/// reverse` carries from a device to that machine.
+///
+/// With it, this shell runs no application of its own. The window opens the
+/// server `cargo rahti dev` keeps current, so an edit shows up here the way it
+/// does in a browser tab — a template patch, a stylesheet swap, a reload when
+/// a new server boots — and the package is not rebuilt for it. `build` never
+/// sets it, and a release build has no such constant to read.
+#[cfg(debug_assertions)]
+const DEV_SERVER: Option<&str> = option_env!("RAHTI_NATIVE_DEV_SERVER");
+
 /// Held for the life of the process so the server can be stopped when the last
 /// window closes.
 struct Server(std::sync::Mutex<Option<RunningServer>>);
@@ -612,6 +650,10 @@ pub fn run() {{
             push_token
         ])
         .setup(|app| {{
+            #[cfg(debug_assertions)]
+            if let Some(server) = DEV_SERVER {{
+                return open_dev_server(app.handle(), server);
+            }}
             #[cfg(target_os = "android")]
             if let Some(remote) = ANDROID_REMOTE {{
                 return open_hosted(app.handle(), remote);
@@ -717,7 +759,42 @@ fn open_window(app: &tauri::AppHandle, base_url: &str) -> tauri::Result<()> {{
     // a cookie and redirects to the clean URL, so it is not left in the
     // address bar or in a `Referer`, and the window lands on `START_PATH`.
     let url = LaunchToken::launch_url_at(base_url, START_PATH);
-    let url: tauri::Url = url.parse().expect("a loopback URL");
+    open_window_at(app, url.parse().expect("a loopback URL"))
+}}
+
+/// The development build of `cargo rahti native dev`: the window opens the
+/// application running on the development machine.
+///
+/// Waited for first, because a WebView that opens on a port nothing answers
+/// shows its own error page and never asks again. The address is loopback or
+/// it is refused: the bridge below is granted to `http://127.0.0.1` and to
+/// nothing else.
+#[cfg(debug_assertions)]
+fn open_dev_server(app: &tauri::AppHandle, server: &str) -> Result<(), Box<dyn std::error::Error>> {{
+    let address = server
+        .strip_prefix("http://")
+        .filter(|address| address.starts_with("127.0.0.1:"))
+        .and_then(|address| address.parse::<std::net::SocketAddr>().ok())
+        .ok_or_else(|| format!("`{{server}}` is not a development server address"))?;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err() {{
+        if std::time::Instant::now() > deadline {{
+            return Err(format!(
+                "the development server at {{server}} does not answer. Start it, and \
+                 forward its port to this device, with: cargo rahti native dev --target \
+                 android --detach"
+            )
+            .into());
+        }}
+        std::thread::sleep(Duration::from_millis(250));
+    }}
+
+    open_window_at(app, format!("{{server}}{{START_PATH}}").parse()?)?;
+    Ok(())
+}}
+
+fn open_window_at(app: &tauri::AppHandle, url: tauri::Url) -> tauri::Result<()> {{
     let handle = app.clone();
 
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
@@ -1365,8 +1442,9 @@ const GITIGNORE: &str = r#"# Build output.
 /dist/.vite
 
 # What `cargo rahti native` records: build.json and build.log for the current
-# or last build, emulator.log, and the development log a `dev` run writes here
-# (its working directory). Never commit it and never ship it: it carries
+# or last build, emulator.log, the Android `dev` session (dev.json,
+# dev-start.log, dev-server.url), and the development log a Windows `dev` run
+# writes here (its working directory). Never commit it and never ship it: it carries
 # rendered values, error messages and URLs.
 /.rahti
 
@@ -1419,7 +1497,8 @@ rest, and none of it is rebuilt per application:
 | `AUTH_SECRET`, the database path, uploads, `public/` | Nothing: never set a secret or write beside the executable |
 | The Content-Security-Policy | Nothing: never add `'unsafe-inline'` or `'unsafe-eval'` to `script-src` |
 | Signing a test build, an icon at every size | Nothing, and `cargo rahti native icon <image>` |
-| Knowing a change works on a device | `cargo rahti native build --target android --debug --device emulator` |
+| Seeing each edit on a device | `cargo rahti native dev --target android --detach`, then `cargo rahti restart` after an edit |
+| Knowing the package works on a device | `cargo rahti native build --target android --debug --device emulator` |
 
 The origin is new on every launch, so `localStorage` starts empty each time:
 keep what should survive a restart in a cookie or on the server. The Back
@@ -1487,6 +1566,31 @@ outside the project (`%APPDATA%\rahti-native\keys\{identifier}` on Windows).
 Back that folder up: every update has to be signed with the key that signed the
 first install. `cargo rahti native build --target android --debug` signs with
 Android's debug key, which is what testing wants.
+
+## Working on it: the device follows the server
+
+```text
+cargo rahti native dev --target android --detach     once: server, port, shell
+# edit
+cargo rahti restart                                  apply it; the device follows
+cargo rahti status                                   what the device's page reported
+cargo rahti native status --json                     `dev.ready`, or `dev.next`
+```
+
+`dev` runs the application on this machine and has the device open it through
+`adb reverse`, so a save never rebuilds the package: markup is applied at
+once, a stylesheet is swapped, and Rust replaces the server here. The bridge
+is the real one. Without `--detach` it stays and runs `cargo rahti dev`, which
+applies each save itself. `--device <serial|avd|emulator>` names the device;
+without it, the only attached one or the emulator.
+
+The shell is rebuilt only when this directory or `rahti.native.json` changes.
+With no device and no emulator, work in a browser at phone size with
+`?rahti-native=android` on the address: same pages, a simulated bridge.
+
+This is not the package: the database is this machine's, `localStorage`
+survives a launch, and nothing was compiled for Android. Prove the package
+with the build below, which also ends the `dev` session.
 
 ## Building, and where the packages go
 

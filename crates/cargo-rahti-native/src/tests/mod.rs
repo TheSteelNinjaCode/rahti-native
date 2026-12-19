@@ -7,6 +7,7 @@
 
 mod android;
 mod args;
+mod dev;
 mod init;
 mod progress;
 mod release_key;

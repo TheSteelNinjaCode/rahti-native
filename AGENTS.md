@@ -37,7 +37,8 @@ disagrees with `native-packaging.md` or the code, it is the one to correct.
 | `args.rs` | Every command and flag. Hand-parsed; `main.rs` holds the `--help` text, which must list the same flags. |
 | `init.rs`, `shell.rs` | `init`, and every generated file: `native/` templates, including its README and `.gitignore`. |
 | `doctor.rs` | Prerequisite checks, `--json`, and where the SDK, NDK, JDK, `adb` and `cargo tauri` are found. |
-| `run.rs` | `dev` and `build`: the Android patches (with `launch_screen.rs`, `downloads.rs`), signing, the build's environment, and copying packages to `native/packages/`. |
+| `run.rs` | The Windows `dev`, and `build`: the Android patches (with `launch_screen.rs`, `downloads.rs`), signing, the build's environment, and copying packages to `native/packages/`. |
+| `dev.rs` | The Android `dev`: the framework's development server, `adb reverse`, the debug shell that opens it (built once, by fingerprint), `dev.json`, and the session in `status`. |
 | `progress.rs` | `build.json` and `build.log` while a build runs, the concurrent-build guard, `status`, and the piped child output. |
 | `android_bridge.rs` | `RahtiBridge.kt` (toast, share, push token), the notification icon, and push's Gradle wiring. |
 | `devices.rs` | `devices`, `emulator`, and turning `--device` (serial, AVD or `emulator`) into a ready serial. |
@@ -136,8 +137,9 @@ Tests live in `src/tests/`, one file per module.
 13. Agents run this tool as often as people do, and usually keep only the end of
     a build's output. So:
     - Every command ends on its own. Nothing an agent needs may require a
-      session that stays running; `build --device` is the way onto a device,
-      and `dev` is the one that stays.
+      session that stays running: `dev --target android --detach` puts a
+      device on the development server and ends, `build --device` installs
+      the package, and `dev` without `--detach` is the one that stays.
     - What a command concludes is readable without a terminal: `doctor
       --json`, `devices --json`, `status --json`, and
       `native/.rahti/build.json`, which is written when a build *starts*

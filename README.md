@@ -46,6 +46,7 @@ schedule.
 cargo rahti native init --identifier com.example.myapp --windows --android
 cargo rahti native doctor
 cargo rahti native dev     --target windows
+cargo rahti native dev     --target android --detach
 cargo rahti native build   --target windows
 cargo rahti native build   --target android --format apk
 cargo rahti native build   --target android --format aab
