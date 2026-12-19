@@ -29,6 +29,7 @@ mod doctor;
 mod downloads;
 mod icons;
 mod init;
+mod inspect;
 mod launch_screen;
 mod progress;
 mod project;
@@ -141,6 +142,17 @@ fn main() -> ExitCode {
         Command::Emulator(ref emulator_args) => {
             in_project(|project| devices::emulator(project, emulator_args))
         }
+        Command::Screenshot(ref screenshot_args) => {
+            in_project(|project| inspect::screenshot(project, screenshot_args))
+        }
+        Command::Open(ref open_args) => in_project(|project| {
+            let config = load_config(project)?;
+            inspect::open(project, &config, open_args)
+        }),
+        Command::Logs(ref logs_args) => in_project(|project| {
+            let config = load_config(project)?;
+            inspect::logs(project, &config, logs_args)
+        }),
     };
 
     match result {
@@ -189,6 +201,9 @@ USAGE:
     cargo rahti native status [--wait] [--timeout <seconds>] [--json]
     cargo rahti native devices [--json]
     cargo rahti native emulator [<avd>]
+    cargo rahti native screenshot [--device <serial>] [--json]
+    cargo rahti native open <path> [--device <serial>]
+    cargo rahti native logs [--device <serial>] [--lines <n>]
 
     <target> is `windows` or `android`.
 
@@ -319,6 +334,24 @@ EMULATOR:
     Have an emulator ready and print its serial: the AVD named, or without a
     name the running emulator or the only AVD. Starts it detached if it is not
     running, waits for it to finish booting, then exits.
+
+SCREENSHOT, OPEN, LOGS:
+    A device, for whoever cannot look at it. Each ends at once, and without
+    `--device` means the device `dev` is using, or the only one attached.
+
+    screenshot         The screen as a PNG in native/.rahti/screenshots/, and
+                       its path. `--json` gives `path`, `serial`, `width` and
+                       `height`.
+    open <path>        Restart the application under `dev` on that page, for
+                       example `open android/settings`. The leading slash is
+                       optional, and Git Bash on Windows rewrites one, so
+                       leave it off there. Only a shell `dev` installed takes
+                       it: a package opens where rahti.native.json says.
+    logs               What Android logged for the application, and its
+                       crashes, in native/.rahti/device.log; the last lines
+                       are printed. `--lines <n>` prints more or fewer (60).
+                       What the page itself reported is in `cargo rahti
+                       status`, not here.
 
     -h, --help         Print this message.
     -V, --version      Print the version.

@@ -70,7 +70,7 @@ it.
 | Crate | Role |
 | --- | --- |
 | `rahti-native` | The platform-neutral runtime: packaged paths, the loopback-only embedded server, the per-installation session key, the launch gate, the security headers, and the `window.rahtiNative` bridge. **No Tauri dependency**, so all of it tests in an ordinary `cargo test`. |
-| `cargo-rahti-native` | The CLI: `init`, `doctor`, `icon`, `dev`, `build`, `status`, `devices`, `emulator`. Generates the application-owned Tauri shell under `native/`. No Tauri dependency either — it delegates. |
+| `cargo-rahti-native` | The CLI: `init`, `doctor`, `icon`, `dev`, `build`, `status`, `devices`, `emulator`, `screenshot`, `open`, `logs`. Generates the application-owned Tauri shell under `native/`. No Tauri dependency either — it delegates. |
 
 ## What your application has to expose
 

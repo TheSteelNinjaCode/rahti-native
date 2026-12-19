@@ -125,6 +125,9 @@ cargo rahti native build --target android --debug --device emulator
 cargo rahti native status --wait
 cargo rahti native devices
 cargo rahti native emulator Medium_Phone
+cargo rahti native screenshot
+cargo rahti native open android/settings
+cargo rahti native logs
 ```
 
 `cargo rahti-native …` reaches the same tool directly, through cargo's own
@@ -151,6 +154,9 @@ scraping a terminal:
 | Put the application on a device and keep working | `dev --target android --detach` starts the development server, forwards its port, installs a shell that opens it, and exits. After that an edit is `cargo rahti restart`, and the device follows. See [Development on a device](#development-on-a-device). |
 | Is the device still following? | `status --json`: `dev`, with `serverRunning`, `deviceAttached`, `portForwarded`, `appRunning`, `ready`, and `next` — the command that restores it — when `ready` is false. |
 | What went wrong on the device's page? | `cargo rahti status`: the page on the device reports to the development server like any browser tab, so its console errors, failed RPCs and the compiler's errors are there. |
+| What does the device show? | `screenshot`: the screen as a PNG under `native/.rahti/screenshots/`, and its path. `--json` gives `path`, `serial`, `width`, `height`. |
+| Show me another screen | `open <path>` restarts the application under `dev` on that page, for example `open android/settings`. Then `screenshot`. |
+| What did Android say? | `logs`: what Android logged for the application's process, and its crashes, in `native/.rahti/device.log`, with the last 60 lines printed (`--lines <n>`). A blank or closed application is explained here; a page's own errors are in `cargo rahti status`. |
 | Does the package itself work on a device? | `build --target android --debug --device <serial\|avd\|emulator>` builds an APK for that device's ABI, installs it, starts the application and exits. An AVD that is not running is booted first. This is the package, application included; `dev` is the fast loop and proves the page, not the package. |
 | Where is the package? | `native/packages/<target>/<profile>/`, and `artifacts` in `build.json`. |
 
@@ -189,6 +195,8 @@ excludes:
 | `emulator.log` | `emulator`, `build --device <avd>` | The output of the last emulator this tool started. |
 | `dev.log` | the application under the Windows `dev` | Development diagnostics, which carry rendered values and URLs. Under the Android `dev` the application runs in the project, and writes the project's own `.rahti/dev.log`. |
 | `dev.json` | the Android `dev` | The session: `serial`, `identifier`, `server`, `deviceUrl`, `port`, `start`, and the `fingerprint` of the shell on the device. Removed by a `build`, which installs a package in its place. |
+| `screenshots/` | `screenshot` | One PNG per call, named `<serial>-<time>.png`. Nothing removes them. |
+| `device.log` | `logs` | What Android logged for the application, and its crashes. Replaced by the next call. |
 | `dev-start.log` | the Android `dev` | The output of `cargo rahti restart`, when `dev` had to start the server. |
 | `dev-server.url` | `dev` and `build` | The address a debug shell opens rather than running the application: set by the Android `dev`, emptied by everything else. The generated `build.rs` reads it. |
 
@@ -305,8 +313,22 @@ cargo rahti native dev --target android --detach    once
 # edit
 cargo rahti restart                                  apply it; the device follows
 cargo rahti status                                   what the page on the device reported
+cargo rahti native screenshot                        what the device shows
+cargo rahti native open android/settings             another screen, then screenshot again
+cargo rahti native logs                              what Android said, and any crash
 cargo rahti native status --json                     is the session still whole?
 ```
+
+`screenshot`, `open` and `logs` mean the device the session is on unless
+`--device` names another. `open` restarts the application on the page it is
+given: the shell reads the path as it starts, once, from a file only a
+debuggable package lets `adb` write, so a package from `build` cannot be sent
+anywhere. The path is a path of the application — no other site — and
+anything in it that is not a letter, a digit or one of `/-_.~%?=&+,@` has to
+be percent-encoded. The leading slash may be left off, and in Git Bash on
+Windows it has to be: that shell rewrites `/android/settings` into a Windows
+path before any program sees it, so write `open android/settings` there. Tapping and typing on the device are not offered: a flow
+that needs them is driven in a browser, with `cargo rahti status --visit`.
 
 `native/.rahti/dev.json` records the session. `status` adds `dev` to its
 report with what holds right now — `serverRunning`, `deviceAttached`,

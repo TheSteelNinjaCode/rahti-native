@@ -27,8 +27,8 @@ disagrees with `native-packaging.md` or the code, it is the one to correct.
   the security headers, `rahti.native.json`, the capability allowlist, the
   `window.rahtiNative` bridge script.
 - `crates/cargo-rahti-native/` — the CLI: `init`, `doctor`, `icon`, `dev`,
-  `build`, `status`, `devices`, `emulator`, and the generated Tauri shell
-  templates.
+  `build`, `status`, `devices`, `emulator`, `screenshot`, `open`, `logs`,
+  and the generated Tauri shell templates.
 
 ### Where things are in the CLI
 
@@ -41,6 +41,7 @@ disagrees with `native-packaging.md` or the code, it is the one to correct.
 | `dev.rs` | The Android `dev`: the framework's development server, `adb reverse`, the debug shell that opens it (built once, by fingerprint), `dev.json`, and the session in `status`. |
 | `progress.rs` | `build.json` and `build.log` while a build runs, the concurrent-build guard, `status`, and the piped child output. |
 | `android_bridge.rs` | `RahtiBridge.kt` (toast, share, push token), the notification icon, and push's Gradle wiring. |
+| `inspect.rs` | `screenshot`, `open` and `logs`: a device's screen as a PNG, the `dev` shell restarted on a page, and Android's log and crashes for the application. |
 | `devices.rs` | `devices`, `emulator`, and turning `--device` (serial, AVD or `emulator`) into a ready serial. |
 | `release_key.rs` | The machine's own Android release key, outside the project. |
 | `icons.rs` | `icon`. |
@@ -144,7 +145,7 @@ Tests live in `src/tests/`, one file per module.
       device on the development server and ends, `build --device` installs
       the package, and `dev` without `--detach` is the one that stays.
     - What a command concludes is readable without a terminal: `doctor
-      --json`, `devices --json`, `status --json`, and
+      --json`, `devices --json`, `status --json`, `screenshot --json`, and
       `native/.rahti/build.json`, which is written when a build *starts*
       (`state: running`, `pid`, `phase`) and finished with each phase's
       seconds. `status --wait` waits on it. A second build of a project is

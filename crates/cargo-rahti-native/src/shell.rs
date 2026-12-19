@@ -800,8 +800,25 @@ fn open_dev_server(app: &tauri::AppHandle, server: &str) -> Result<(), Box<dyn s
         std::thread::sleep(Duration::from_millis(250));
     }}
 
-    open_window_at(app, format!("{{server}}{{START_PATH}}").parse()?)?;
+    let path = dev_open_path().unwrap_or_else(|| START_PATH.to_string());
+    open_window_at(app, format!("{{server}}{{path}}").parse()?)?;
     Ok(())
+}}
+
+/// The page `cargo rahti native open <path>` asked this launch to start on.
+///
+/// It leaves the path in a file in this application's own storage, which
+/// only `run-as` on a debuggable package can write, and restarts it. Read
+/// once and removed, so the launch after it is on `START_PATH` again.
+#[cfg(debug_assertions)]
+fn dev_open_path() -> Option<String> {{
+    let file = std::path::Path::new("/data/data")
+        .join(IDENTIFIER)
+        .join("rahti-dev-open");
+    let path = std::fs::read_to_string(&file).ok()?;
+    let _ = std::fs::remove_file(&file);
+    let path = path.trim();
+    (path.starts_with('/') && !path.starts_with("//")).then(|| path.to_string())
 }}
 
 fn open_window_at(app: &tauri::AppHandle, url: tauri::Url) -> tauri::Result<()> {{
@@ -1453,7 +1470,7 @@ const GITIGNORE: &str = r#"# Build output.
 
 # What `cargo rahti native` records: build.json and build.log for the current
 # or last build, emulator.log, the Android `dev` session (dev.json,
-# dev-start.log, dev-server.url), and the development log a Windows `dev` run
+# dev-start.log, dev-server.url), screenshots/ and device.log, and the development log a Windows `dev` run
 # writes here (its working directory). Never commit it and never ship it: it carries
 # rendered values, error messages and URLs.
 /.rahti
@@ -1584,6 +1601,9 @@ cargo rahti native dev --target android --detach     once: server, port, shell
 # edit
 cargo rahti restart                                  apply it; the device follows
 cargo rahti status                                   what the device's page reported
+cargo rahti native screenshot                        the screen, as a PNG in .rahti/screenshots/
+cargo rahti native open android/settings             restart on another page
+cargo rahti native logs                              Android's log and crashes, in .rahti/device.log
 cargo rahti native status --json                     `dev.ready`, or `dev.next`
 ```
 

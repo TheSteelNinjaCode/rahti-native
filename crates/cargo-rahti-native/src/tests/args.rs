@@ -346,3 +346,38 @@ fn devices_and_emulator_take_what_they_need_and_nothing_else() {
     assert!(refused("emulator one two").contains("second"));
     assert!(refused("devices --all").contains("not an option"));
 }
+
+// ------------------------------------------------------ looking at a device
+
+#[test]
+fn a_device_can_be_looked_at_sent_to_a_page_and_read() {
+    assert_eq!(
+        parsed("screenshot --json --device emulator-5554"),
+        Command::Screenshot(crate::args::Screenshot {
+            device: Some("emulator-5554".to_string()),
+            json: true,
+        })
+    );
+    assert_eq!(
+        parsed("open /android/settings"),
+        Command::Open(crate::args::Open {
+            path: "/android/settings".to_string(),
+            device: None,
+        })
+    );
+    assert_eq!(
+        parsed("logs"),
+        Command::Logs(crate::args::Logs {
+            device: None,
+            lines: 60,
+        })
+    );
+    let Command::Logs(logs) = parsed("logs --lines 200") else {
+        panic!("not logs");
+    };
+    assert_eq!(logs.lines, 200);
+
+    assert!(refused("open").contains("needs the page"));
+    assert!(refused("open /a /b").contains("second"));
+    assert!(refused("logs --lines many").contains("number"));
+}

@@ -160,3 +160,81 @@ fn a_package_from_build_ends_the_session() {
     // And again, with nothing to forget.
     dev::forget(&project);
 }
+
+// ------------------------------------------------------- looking at a device
+
+#[test]
+fn a_picture_of_the_screen_is_recognised_by_its_header() {
+    let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+    png.extend_from_slice(&1080u32.to_be_bytes());
+    png.extend_from_slice(&2400u32.to_be_bytes());
+    assert_eq!(crate::inspect::png_size(&png), Some((1080, 2400)));
+
+    // What adb prints when the device refuses is text, not a picture.
+    assert_eq!(crate::inspect::png_size(b"error: device offline"), None);
+    assert_eq!(crate::inspect::png_size(&png[..18]), None);
+    assert_eq!(crate::inspect::png_size(b""), None);
+}
+
+#[test]
+fn a_device_is_sent_to_a_page_of_the_application_and_nowhere_else() {
+    for (given, path) in [
+        ("/", "/"),
+        ("/android/settings", "/android/settings"),
+        // Without the slash, which is what survives Git Bash.
+        ("android/settings", "/android/settings"),
+        (
+            "/orders/42?tab=open&sort=date",
+            "/orders/42?tab=open&sort=date",
+        ),
+        ("/a%20b", "/a%20b"),
+    ] {
+        assert_eq!(crate::inspect::open_path(given).as_deref(), Ok(path));
+    }
+
+    // Another site, and nothing at all.
+    for given in [
+        "https://example.com",
+        "//example.com/x",
+        "javascript:alert(1)",
+        "",
+    ] {
+        let error = crate::inspect::open_path(given).unwrap_err();
+        assert!(error.contains("not a page"), "{error}");
+        assert!(!error.contains("Git Bash"), "{error}");
+    }
+    // What Git Bash makes of `/about`, said as what it is.
+    let error = crate::inspect::open_path("C:/Program Files/Git/about").unwrap_err();
+    assert!(error.contains("Git Bash"), "{error}");
+
+    // The path travels through a device's shell, so nothing that means
+    // something to one is carried.
+    for given in [
+        "/a b", "/a\"b", "/a'b", "/a$(id)", "/a`id`", "/a;id", "/a\\b", "/a|b", "/a>b",
+    ] {
+        let error = crate::inspect::open_path(given).unwrap_err();
+        assert!(error.contains("does not carry"), "{given}: {error}");
+    }
+}
+
+#[test]
+fn only_this_applications_crashes_are_kept() {
+    let dump = "\
+12-19 09:00:01.000 E/AndroidRuntime( 111): FATAL EXCEPTION: main
+12-19 09:00:01.000 E/AndroidRuntime( 111): Process: com.other.app, PID: 111
+12-19 09:00:01.000 E/AndroidRuntime( 111): java.lang.IllegalStateException: theirs
+12-19 09:00:02.000 E/AndroidRuntime( 222): FATAL EXCEPTION: main
+12-19 09:00:02.000 E/AndroidRuntime( 222): Process: com.example.myapp, PID: 222
+12-19 09:00:02.000 E/AndroidRuntime( 222): java.lang.RuntimeException: ours
+12-19 09:00:02.000 E/AndroidRuntime( 222): \tat com.example.myapp.MainActivity.onCreate
+12-19 09:00:03.000 F/libc    ( 333): Fatal signal 11 (SIGSEGV) in tid 333 (com.other.app)
+12-19 09:00:03.000 F/DEBUG   ( 334): backtrace: theirs again
+";
+    let kept = crate::inspect::crashes_of(dump, "com.example.myapp");
+    assert_eq!(kept.len(), 4, "{kept:#?}");
+    assert!(kept[0].contains("FATAL EXCEPTION"));
+    assert!(kept.iter().any(|line| line.contains("ours")));
+    assert!(!kept.iter().any(|line| line.contains("theirs")));
+
+    assert!(crate::inspect::crashes_of("", "com.example.myapp").is_empty());
+}

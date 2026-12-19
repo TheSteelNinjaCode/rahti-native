@@ -34,6 +34,9 @@ pub enum Command {
     Status(Status),
     Devices(Devices),
     Emulator(Emulator),
+    Screenshot(Screenshot),
+    Open(Open),
+    Logs(Logs),
     Help,
     Version,
 }
@@ -118,6 +121,28 @@ pub struct Devices {
 pub struct Emulator {
     /// Which AVD. Without one: the running emulator, or the only AVD.
     pub avd: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Screenshot {
+    /// Which device. Without one: the one `dev` is using, or the only one
+    /// attached.
+    pub device: Option<String>,
+    pub json: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Open {
+    /// A path inside the application, such as `/android/settings`.
+    pub path: String,
+    pub device: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logs {
+    pub device: Option<String>,
+    /// How many of the last lines to print. The file has all of them.
+    pub lines: usize,
 }
 
 /// One of the four ABIs an Android package can carry.
@@ -208,11 +233,15 @@ pub fn parse(args: &[&str]) -> Result<Command, String> {
         Some("status") => parse_status(&args[1..]),
         Some("devices") => parse_devices(&args[1..]),
         Some("emulator") => parse_emulator(&args[1..]),
+        Some("screenshot") => parse_screenshot(&args[1..]),
+        Some("open") => parse_open(&args[1..]),
+        Some("logs") => parse_logs(&args[1..]),
         Some("--version" | "-V") => Ok(Command::Version),
         Some("help" | "--help" | "-h") | None => Ok(Command::Help),
         Some(other) => Err(format!(
             "`{other}` is not a `cargo rahti native` command.\n  \
-             Expected one of: init, doctor, icon, dev, build, status, devices, emulator."
+             Expected one of: init, doctor, icon, dev, build, status, devices, emulator, \
+             screenshot, open, logs."
         )),
     }
 }
@@ -469,6 +498,66 @@ fn parse_emulator(args: &[&str]) -> Result<Command, String> {
         }
     }
     Ok(Command::Emulator(emulator))
+}
+
+fn parse_screenshot(args: &[&str]) -> Result<Command, String> {
+    let mut screenshot = Screenshot::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i] {
+            "--device" => screenshot.device = Some(value(args, &mut i, "--device")?),
+            "--json" => screenshot.json = true,
+            "--help" | "-h" => return Ok(Command::Help),
+            other => return Err(unknown(other, "screenshot")),
+        }
+        i += 1;
+    }
+    Ok(Command::Screenshot(screenshot))
+}
+
+fn parse_open(args: &[&str]) -> Result<Command, String> {
+    let mut path = None;
+    let mut device = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i] {
+            "--device" => device = Some(value(args, &mut i, "--device")?),
+            "--help" | "-h" => return Ok(Command::Help),
+            flag if flag.starts_with('-') => return Err(unknown(flag, "open")),
+            page if path.is_none() => path = Some(page.to_string()),
+            extra => {
+                return Err(format!("`open` takes one path, and `{extra}` is a second."));
+            }
+        }
+        i += 1;
+    }
+    let path = path.ok_or_else(|| {
+        "`open` needs the page to open.\n  cargo rahti native open android/settings".to_string()
+    })?;
+    Ok(Command::Open(Open { path, device }))
+}
+
+fn parse_logs(args: &[&str]) -> Result<Command, String> {
+    let mut logs = Logs {
+        device: None,
+        lines: 60,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i] {
+            "--device" => logs.device = Some(value(args, &mut i, "--device")?),
+            "--lines" => {
+                let raw = value(args, &mut i, "--lines")?;
+                logs.lines = raw.parse().map_err(|_| {
+                    format!("`--lines` takes a number of lines, and `{raw}` is not one.")
+                })?;
+            }
+            "--help" | "-h" => return Ok(Command::Help),
+            other => return Err(unknown(other, "logs")),
+        }
+        i += 1;
+    }
+    Ok(Command::Logs(logs))
 }
 
 fn push_target(targets: &mut Vec<&'static str>, name: &'static str) {

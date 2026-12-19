@@ -58,6 +58,11 @@ pub(crate) fn forget(project: &Project) {
     let _ = std::fs::remove_file(record_path(project));
 }
 
+/// The device the recorded session is on.
+pub(crate) fn session_serial(project: &Project) -> Option<String> {
+    read_record(project)?["serial"].as_str().map(str::to_string)
+}
+
 // ---------------------------------------------------------------- server
 
 /// The project's development server, as it announced itself.
