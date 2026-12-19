@@ -388,22 +388,53 @@ fn no_window() -> NativeError {
 /// `PrintWindow` rather than a copy of the screen: it has the page when the
 /// window is behind another one, which for a window an agent started is most
 /// of the time. A minimized window draws nothing, and is said to be.
+///
+/// The window is found by walking the process's top-level windows for the
+/// visible, unowned one with a title. .NET's `MainWindowHandle` is not it:
+/// the shell also owns an invisible-looking event window, and that is the
+/// one it returns once the real window has been minimized.
 const CAPTURE: &str = r#"
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-Add-Type -Namespace Rahti -Name Window -MemberDefinition '
-[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out RECT area);
-[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr context, uint flags);
-[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
-[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
-'
-[Rahti.Window]::SetProcessDPIAware() | Out-Null
-$window = (Get-Process -Id $env:RAHTI_WINDOW_PID).MainWindowHandle
+Add-Type @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class RahtiWindow {
+    delegate bool Each(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint which);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out RECT area);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr context, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    public static IntPtr Of(uint wanted) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, data) => {
+            uint pid;
+            GetWindowThreadProcessId(window, out pid);
+            // GW_OWNER = 4
+            if (pid == wanted && IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero
+                && GetWindowTextLength(window) > 0) {
+                found = window;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+}
+'@
+[RahtiWindow]::SetProcessDPIAware() | Out-Null
+$window = [RahtiWindow]::Of([uint32]$env:RAHTI_WINDOW_PID)
 if ($window -eq [IntPtr]::Zero) { Write-Output 'no-window'; exit 2 }
-if ([Rahti.Window]::IsIconic($window)) { Write-Output 'minimized'; exit 3 }
-$area = New-Object 'Rahti.Window+RECT'
-[Rahti.Window]::GetClientRect($window, [ref]$area) | Out-Null
+if ([RahtiWindow]::IsIconic($window)) { Write-Output 'minimized'; exit 3 }
+$area = New-Object 'RahtiWindow+RECT'
+[RahtiWindow]::GetClientRect($window, [ref]$area) | Out-Null
 $width = $area.Right - $area.Left
 $height = $area.Bottom - $area.Top
 if ($width -le 0 -or $height -le 0) { Write-Output 'no-window'; exit 2 }
@@ -411,7 +442,7 @@ $picture = New-Object System.Drawing.Bitmap $width, $height
 $graphics = [System.Drawing.Graphics]::FromImage($picture)
 $context = $graphics.GetHdc()
 # PW_CLIENTONLY | PW_RENDERFULLCONTENT: the page, which a WebView composes itself.
-[Rahti.Window]::PrintWindow($window, $context, 3) | Out-Null
+[RahtiWindow]::PrintWindow($window, $context, 3) | Out-Null
 $graphics.ReleaseHdc($context)
 $picture.Save($env:RAHTI_WINDOW_PICTURE, [System.Drawing.Imaging.ImageFormat]::Png)
 "#;
@@ -434,8 +465,9 @@ pub fn screenshot(project: &Project, json: bool) -> Result<(), NativeError> {
     if said.contains("minimized") {
         return Err(NativeError::new(
             "windows",
-            "the window is minimized, and a minimized window draws nothing. Restore it, then \
-             take the picture again.",
+            "the window is minimized, and a minimized window draws nothing. Restore it, or \
+             start it again with `cargo rahti native open --target windows`, then take the \
+             picture again.",
         ));
     }
     let size = std::fs::read(&path)
