@@ -54,8 +54,10 @@ rules; nothing below is rebuilt, wrapped or configured per application.
 | The Content-Security-Policy | The web deployment's, with Trusted Types | Nothing. Never add `'unsafe-inline'` or `'unsafe-eval'` to `script-src`. |
 | Signing a test build | The machine's own key | Nothing |
 | An icon at every size | `cargo rahti native icon <image>` | One square image |
-| Seeing a package's screens while you build them | A browser at the package's size on `/_native/android` or `/_native/desktop` (auto-simulates the bridge; `?rahti-native=…` works on any route) | Nothing: see "Build in a browser, prove on a device" |
-| Knowing a change works on a device | `build --target android --debug --device emulator`, then `native/.rahti/build.json` | Nothing |
+| Seeing each edit on a device or in the window | `cargo rahti native dev --target android --detach` or `--target windows --detach`, once; then `cargo rahti restart` after an edit. No package is rebuilt. | Nothing: see "Development on a device" and "Development in a window" |
+| Looking at it without a screen | `cargo rahti native screenshot`, `open <path>`, `logs`, and `status --json` | Nothing |
+| Seeing a package's screens with no device at all | A browser at the package's size on `/_native/android` or `/_native/desktop` (auto-simulates the bridge; `?rahti-native=…` works on any route) | Nothing: see "Build in a browser, prove on a device" |
+| Knowing the package itself works | `build --target android --debug --device emulator`, then `native/.rahti/build.json` | Nothing |
 | "Can't connect" for a hosted application | The bundled start page | Its words, if they should differ |
 
 One thing a package changes that a page has to know: **the origin is new on
@@ -107,6 +109,57 @@ of a suitable JDK already on the machine, and the build prints which.
 
 The generated `native/build.rs` links the Android library for 16 KB memory
 pages, which Google Play requires of current apps.
+
+## A new application, and one from before 0.3.8
+
+This document describes native packaging as of Rahti 0.3.8. The way of working
+changed in that release: `dev` no longer rebuilds a package for an edit. It
+runs the application under the project's own development server and builds
+only a shell that opens it.
+
+**A new application:**
+
+```text
+cargo install cargo-rahti-native
+cargo rahti generate native-routes                   the two route trees, which `init` then opens the packages on
+cargo rahti native init --identifier com.example.myapp --windows --android
+cargo rahti native doctor
+cargo rahti native dev --target android --detach     or --target windows
+```
+
+**An application packaged with 0.3.7 or earlier** is brought over in this
+order, and nothing in its pages, RPCs or `rahti.native.json` has to change:
+
+```text
+cargo install cargo-rahti                            the 0.3.8 framework tool
+cargo install cargo-rahti-native                     the 0.3.8 packaging tool
+cargo rahti upgrade                                  the `rahti` pins, the docs, the agent rules
+cargo rahti native init                              the shell under native/
+cargo rahti native doctor
+cargo rahti native dev --target android --detach
+```
+
+`init` regenerates every file under `native/` that is still as it was
+generated, and lists the ones you edited and it left alone. The shell has to
+be the new one — `dev`, `open` and the capability file all changed — so for
+each listed file either move your edit into the regenerated file, or take the
+file back with `cargo rahti native init --force` and make the edit again.
+`dev` refuses an old shell and says so, rather than running it the old way.
+
+What is different for whoever knew the old flow:
+
+| Before 0.3.8 | From 0.3.8 |
+| --- | --- |
+| `dev --target android` rebuilt, reinstalled and restarted the package on every save | The device opens the development server; a save is applied in place. The shell is rebuilt only when `native/` or `rahti.native.json` changes. |
+| `dev --target windows` was `cargo tauri dev`: the window restarted for every Rust edit | The window opens the development server and stays open through an edit |
+| `dev` stayed running, so an agent could not use it | `--detach` ends once the device or window shows the application; the edit loop is `cargo rahti restart` and `cargo rahti status` |
+| A debug Android `dev` copied `development.env` values into the package and forwarded the database port | Under `dev` the application runs on this machine with its own `.env` and database. `development.env` still applies to a debug package from `build`. |
+| The application under the Windows `dev` wrote `native/.rahti/dev.log` | It writes the project's own `.rahti/dev.log`, read with `cargo rahti status` |
+| Nothing looked at the device | `screenshot`, `open`, `logs`; `status --json` has `dev.android` and `dev.windows` |
+| No device meant a bare failure | `dev`, `devices` and `doctor` say how to get one, and how to work in a browser meanwhile |
+
+`build` is unchanged: the package, its signing, and where the files go are as
+before, and a build remains the proof that the package works.
 
 ## The commands
 

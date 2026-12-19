@@ -380,6 +380,6 @@ fn report(outcomes: &[(String, Outcome)], config: &NativeConfig, project: &Proje
     println!("  Next:");
     println!("    cargo rahti native doctor");
     for target in &config.targets {
-        println!("    cargo rahti native dev --target {target}");
+        println!("    cargo rahti native dev --target {target} --detach");
     }
 }
