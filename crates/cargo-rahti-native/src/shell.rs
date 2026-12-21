@@ -873,7 +873,7 @@ fn open_window_at(app: &tauri::AppHandle, url: tauri::Url) -> Result<(), Box<dyn
         // Returning `false` cancels the navigation, so anything that is
         // neither this server nor an ordinary web URL simply does not happen.
         // Another loopback port is not this server: it is another program,
-        // and a request to it carries this application's cookies.
+        // and its pages get neither this window nor the bridge.
         .on_navigation(move |target| {{
             if target.origin() == origin {{
                 return true;

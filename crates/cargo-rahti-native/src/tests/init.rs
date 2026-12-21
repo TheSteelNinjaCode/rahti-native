@@ -973,7 +973,7 @@ fn the_window_stays_on_its_own_origin() {
     let window = window_code();
     // Scheme, host and port of the parsed URL. A prefix of its text also
     // matches `http://127.0.0.1:1@other.example/` and every other program's
-    // loopback port, which is sent this application's cookies.
+    // loopback port.
     assert!(window.contains("let origin = url.origin();"), "{window}");
     assert!(
         window.contains("if target.origin() == origin {"),

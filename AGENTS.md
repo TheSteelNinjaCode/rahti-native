@@ -71,8 +71,12 @@ Tests live in `src/tests/`, one file per module.
    text) and the bridge is granted to it alone: `capabilities/default.json`
    names no origin, and the shell grants its list through
    `rahti_native::page_capability` once the port is known. Another loopback
-   port is another program, and a request to it carries this application's
-   cookies. A page's request for a second window is denied.
+   port is another program. A page's request for a second window is denied
+   before any request is made. A refused navigation is different on Windows:
+   it keeps the page out of the window and away from the bridge, but WebView2
+   has sent the request, cookies included, before the hook answers (measured
+   against a release package), and a cookie is not scoped to a port. Do not
+   describe the navigation hook as keeping a request off the wire.
 5. Nothing writes into the installation directory. Data, config, cache, the
    database, uploads, logs and the session key resolve through `AppPaths`.
 6. The session key is generated on the device at first launch and never

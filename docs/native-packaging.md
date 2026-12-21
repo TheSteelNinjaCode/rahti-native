@@ -1201,8 +1201,8 @@ somebody else's HTML with the bridge attached.
 
 "Anywhere else" is any origin but the one this launch's server is on: scheme,
 host and port. Another port on `127.0.0.1` is another program on the machine,
-and a request to it would carry this application's cookies, so the window does
-not go there and the bridge is not granted to it. The port is assigned at
+so the window does not show its pages and the bridge is not granted to it. The
+port is assigned at
 launch, which is why `capabilities/default.json` names no origin: it is the
 list of what a page may ask for, and the shell grants that list to its own
 origin once the port is known. A page's `window.open(...)` opens no second
