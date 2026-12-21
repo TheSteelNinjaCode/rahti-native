@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub struct NativeError {
     /// Which part of startup failed: `"paths"`, `"listener"`, `"secret"`,
-    /// `"assets"`, `"config"`, `"server"`.
+    /// `"assets"`, `"config"`, `"server"`, `"capability"`.
     pub step: &'static str,
     /// The failure, phrased for a person.
     pub message: String,

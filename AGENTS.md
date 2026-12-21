@@ -66,7 +66,13 @@ Tests live in `src/tests/`, one file per module.
    runs that command. No SDK download, no global toolchain change.
 4. The embedded server binds `127.0.0.1` on an OS-assigned port and there is no
    API to bind anything else. A packaged application on `0.0.0.0` is a
-   signed-in session offered to the user's network.
+   signed-in session offered to the user's network. The window stays on that
+   one origin (scheme, host and port, compared as a parsed URL and never as
+   text) and the bridge is granted to it alone: `capabilities/default.json`
+   names no origin, and the shell grants its list through
+   `rahti_native::page_capability` once the port is known. Another loopback
+   port is another program, and a request to it carries this application's
+   cookies. A page's request for a second window is denied.
 5. Nothing writes into the installation directory. Data, config, cache, the
    database, uploads, logs and the session key resolve through `AppPaths`.
 6. The session key is generated on the device at first launch and never
@@ -112,20 +118,27 @@ Tests live in `src/tests/`, one file per module.
     `require-trusted-types-for 'script'; trusted-types pulsepoint`, the policy
     a Rahti web deployment sends. PulsePoint runs only the client registry the
     application compiled, so no script needs `'unsafe-eval'` or
-    `'unsafe-inline'`, and `NativeConfig::validate` refuses both in
-    `script-src`: either lets an XSS run script that reaches the command
-    bridge. `style-src 'unsafe-inline'` is in the default, because a `style`
-    attribute needs it, and runs nothing.
+    `'unsafe-inline'`, and `NativeConfig::validate` refuses both, with `*`,
+    `http:`, `https:` and `data:`, in every directive that governs script
+    (`script-src`, `-elem`, `-attr`, and `default-src` when no `script-src`
+    is written), read in any case: each lets an XSS run script that reaches
+    the command bridge. `form-action 'self'` is in the default because
+    `default-src` does not cover a form's target. `style-src 'unsafe-inline'`
+    is in the default, because a `style` attribute needs it, and runs nothing.
 11. An application's `public/` is compiled into the shell's binary and written
     to internal storage on first launch. Android's package resources are zip
     entries and Tauri reports their directory as the URI `asset://localhost/`,
     which no file server can open — serving them from `resource_dir()` 404s
     every asset on every device.
-12. Android needs eight patches applied to the Tauri-generated project on
+12. Android needs nine patches applied to the Tauri-generated project on
     **every** build, because `gen/android` is regenerated rather than reviewed:
-    the loopback network-security configuration, the launcher icons from
+    the loopback network-security configuration, backup and device transfer
+    turned off (`allowBackup="false"` and data extraction rules: the session
+    key and the database are otherwise copied off the device), the launcher
+    icons from
     `native/icons/android` (the template's own otherwise win), the release
     signing wiring,
+    (`keystore.properties` is removed when the build ends),
     the product name in `strings.xml`, the system-bar insets in
     `MainActivity.kt` (edge-to-edge otherwise puts the page under the status
     bar, where it cannot be tapped), the launch screen (`launch_screen.rs`:

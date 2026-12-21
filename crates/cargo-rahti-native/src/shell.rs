@@ -107,7 +107,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = {{ version = "2", features = [] }}
 
 [dependencies]
-tauri = {{ version = "2", features = [] }}
+# 2.11 or later: the window refuses a page's request for a second window, and
+# grants the bridge to its own origin once the port is known.
+tauri = {{ version = "2.11", features = [] }}
 # The plugins the generated commands use, all official Tauri plugins. `opener`
 # hands a URL to the user's own browser; `dialog` opens the platform file
 # picker and the operating system's message dialogs; `notification` posts a
@@ -462,20 +464,21 @@ fn permissions() -> String {
 /// the one `notification_permission` already tells a page. Posting a
 /// notification and asking for the permission stay in the shell's Rust.
 ///
-/// `"windows": []` is not an oversight.
+/// No `remote` is not an oversight.
 ///
-/// The window is created in Rust, after the server has bound, because its URL
-/// contains a port the operating system assigns at launch and a token that
-/// exists only for this launch. Neither can be written into a file.
+/// The application's pages are on `http://127.0.0.1:<port>`, which Tauri
+/// treats as a remote origin, and the port is the operating system's to pick
+/// at launch. A file could only say every loopback port, which is every
+/// program on the machine that listens on one. So the file is the list, and
+/// the shell grants it to the one origin its server is on once that is known:
+/// `grant_bridge` in `src/lib.rs`, through `rahti_native::page_capability`.
+/// As written it reaches only the package's own bundled page.
 fn capabilities() -> String {
     r#"{
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the application's own pages may ask the operating system for. Every entry here is a decision: an XSS in a page reaches everything on this list.",
+  "description": "What the application's own pages may ask the operating system for. Every entry here is a decision: an XSS in a page reaches everything on this list. It names no origin: the shell grants this list to the one loopback origin its server is on, at launch.",
   "windows": ["main"],
-  "remote": {
-    "urls": ["http://127.0.0.1:*"]
-  },
   "permissions": [
     "core:default",
     "opener:allow-open-url",
@@ -764,7 +767,7 @@ fn start(app: &tauri::AppHandle) -> Result<RunningServer, String> {{
 }}
 
 /// Step 7.
-fn open_window(app: &tauri::AppHandle, base_url: &str) -> tauri::Result<()> {{
+fn open_window(app: &tauri::AppHandle, base_url: &str) -> Result<(), Box<dyn std::error::Error>> {{
     // The launch URL carries this launch's token once. The gate turns it into
     // a cookie and redirects to the clean URL, so it is not left in the
     // address bar or in a `Referer`, and the window lands on `START_PATH`.
@@ -777,8 +780,8 @@ fn open_window(app: &tauri::AppHandle, base_url: &str) -> tauri::Result<()> {{
 ///
 /// Waited for first, because a WebView that opens on a port nothing answers
 /// shows its own error page and never asks again. The address is loopback or
-/// it is refused: the bridge below is granted to `http://127.0.0.1` and to
-/// nothing else.
+/// it is refused: the bridge below is granted to one `http://127.0.0.1`
+/// origin and to nothing else.
 #[cfg(debug_assertions)]
 fn open_dev_server(app: &tauri::AppHandle, server: &str) -> Result<(), Box<dyn std::error::Error>> {{
     let address = server
@@ -826,8 +829,31 @@ fn dev_open_path() -> Option<String> {{
     (path.starts_with('/') && !path.starts_with("//")).then(|| path.to_string())
 }}
 
-fn open_window_at(app: &tauri::AppHandle, url: tauri::Url) -> tauri::Result<()> {{
+/// What a page may ask the operating system for: `capabilities/default.json`.
+const PAGE_CAPABILITY: &str = include_str!("../capabilities/default.json");
+
+/// Give the native bridge to the one origin this launch's pages are on.
+///
+/// Here and not in the capability file, because the port is assigned at
+/// launch. A file could only name every loopback port, and another program
+/// listening on one would then serve pages that hold the whole bridge.
+fn grant_bridge(app: &tauri::AppHandle, origin: &tauri::Url) -> Result<(), Box<dyn std::error::Error>> {{
+    let origin = origin.origin().ascii_serialization();
+    let capability = rahti_native::page_capability(PAGE_CAPABILITY, &origin)?;
+    app.add_capability(capability)?;
+    Ok(())
+}}
+
+fn open_window_at(app: &tauri::AppHandle, url: tauri::Url) -> Result<(), Box<dyn std::error::Error>> {{
+    grant_bridge(app, &url)?;
+
+    // Scheme, host and port together: the pages this window may show. Read
+    // from the parsed URL, never from its text, where
+    // `http://127.0.0.1:1@other.example/` begins the way this origin does.
+    let origin = url.origin();
+    let popup_origin = origin.clone();
     let handle = app.clone();
+    let popup_handle = app.clone();
 
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
         .title(WINDOW_TITLE)
@@ -846,13 +872,24 @@ fn open_window_at(app: &tauri::AppHandle, url: tauri::Url) -> tauri::Result<()> 
         //
         // Returning `false` cancels the navigation, so anything that is
         // neither this server nor an ordinary web URL simply does not happen.
-        .on_navigation(move |url| {{
-            let target = url.to_string();
-            if target.starts_with("http://127.0.0.1:") {{
+        // Another loopback port is not this server: it is another program,
+        // and a request to it carries this application's cookies.
+        .on_navigation(move |target| {{
+            if target.origin() == origin {{
                 return true;
             }}
-            open_in_browser(&handle, target);
+            open_in_browser(&handle, target.to_string());
             false
+        }})
+        // `window.open` and a form with `target="_blank"` ask for a second
+        // window, which the navigation hook never sees and which would have
+        // neither this window's rules nor its frame. There is one window: an
+        // ordinary web URL goes to the user's browser, and nothing opens.
+        .on_new_window(move |target, _| {{
+            if target.origin() != popup_origin {{
+                open_in_browser(&popup_handle, target.to_string());
+            }}
+            tauri::webview::NewWindowResponse::Deny
         }})
         .build()?;
 
@@ -1547,7 +1584,7 @@ The whole account is `docs/conventions/native-packaging.md`.
 | Path | What it is |
 | --- | --- |
 | `tauri.conf.json` | The identifier, the version, the bundle targets, the icons. |
-| `capabilities/default.json` | What the application's pages may ask the operating system for. |
+| `capabilities/default.json` | What the application's pages may ask the operating system for. It names no origin: the shell grants the list to its own server's origin at launch. |
 | `src/lib.rs` | The shell: paths, server, window, and the native commands. |
 | `src/main.rs` | The desktop binary. Android calls the library instead. |
 | `icons/` | **The Rahti mark until you replace it.** Do that before you ship anything. |
@@ -1591,7 +1628,8 @@ RAHTI_NATIVE_ANDROID_KEY_PASSWORD
 On Android these are wired into the generated Gradle project for you — Tauri
 reads no signing key from the environment there, so a keystore passed and
 assumed would produce an unsigned release. The details land in
-`gen/android/keystore.properties`, which is ignored.
+`gen/android/keystore.properties`, which is ignored, and removed when the
+build ends.
 
 `cargo rahti native doctor --release --target android` says which of them are
 missing. Without the Android ones a release is still signed, with this

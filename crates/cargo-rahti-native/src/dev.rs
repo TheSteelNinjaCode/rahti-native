@@ -13,7 +13,8 @@
 //! device this machine's development server. The shell is installed once and
 //! rebuilt only when `native/` or `rahti.native.json` changes. Everything else
 //! is the web loop, on the device, with the real bridge: the shell grants its
-//! commands to `http://127.0.0.1:*`, which this still is.
+//! commands to the one `http://127.0.0.1:<port>` origin its window opens on,
+//! which here is this address.
 //!
 //! What it is not is the package. The application's origin is stable here and
 //! new on every launch of a package, its database is this machine's, and

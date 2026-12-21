@@ -490,11 +490,12 @@ fn the_generated_capabilities_grant_only_what_the_commands_need() {
     crate::init::run(&fixture.project(), &first_run()).expect("a first run");
 
     let capabilities = fixture.read("native/capabilities/default.json");
-    // The page is on a loopback origin, which Tauri treats as remote.
-    assert!(
-        capabilities.contains("http://127.0.0.1:*"),
-        "{capabilities}"
-    );
+    // The page is on a loopback origin, which Tauri treats as remote, and
+    // the file names none: every loopback port is every program on the
+    // machine that listens on one. The shell grants this list to its own
+    // origin once the port is known.
+    assert!(!capabilities.contains("\"remote\""), "{capabilities}");
+    assert!(!capabilities.contains("127.0.0.1"), "{capabilities}");
 
     for forbidden in ["shell:", "fs:allow", "fs:default", "process:"] {
         assert!(
@@ -676,7 +677,10 @@ fn the_hosted_application_is_granted_no_native_command() {
     // an XSS there must reach nothing native.
     let capabilities = shell_file(HOSTED, "native/capabilities/default.json");
     assert!(!capabilities.contains("example.com"), "{capabilities}");
-    assert!(capabilities.contains("http://127.0.0.1:*"));
+    // Nor is any loopback origin: this package runs no server, so a page on
+    // one is another program's.
+    assert!(!capabilities.contains("\"remote\""), "{capabilities}");
+    assert!(!capabilities.contains("127.0.0.1"), "{capabilities}");
 
     let lib = shell_file(HOSTED, "native/src/lib.rs");
     let hosted = &lib[lib.find("fn open_hosted").unwrap()..];
@@ -698,7 +702,9 @@ fn the_start_page_can_ask_whether_the_hosted_application_answers() {
     // The one request it makes needs the one origin, and nothing wider.
     let conf = shell_file(HOSTED, "native/tauri.conf.json");
     assert!(
-        conf.contains("connect-src 'self' ws: http://127.0.0.1:* https://app.example.com;"),
+        conf.contains(
+            "connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:* https://app.example.com;"
+        ),
         "{conf}"
     );
     assert!(!shell_file(None, "native/tauri.conf.json").contains("example.com"));
@@ -922,4 +928,90 @@ fn text_a_page_supplies_is_cut_before_it_is_shown() {
     }
     // A notification nobody allowed is not an error, it is `false`.
     assert!(lib.contains("return Ok(false);"));
+}
+
+// ------------------------------------------------- the window's one origin
+
+/// `open_window_at`, as generated.
+fn window_code() -> String {
+    let lib = shell_file(None, "native/src/lib.rs");
+    let start = lib.find("fn open_window_at").expect("the window function");
+    let end = lib[start..].find("\n}\n").expect("its end") + start;
+    lib[start..end].to_string()
+}
+
+#[test]
+fn the_bridge_is_granted_to_the_origin_the_window_opens_on() {
+    let lib = shell_file(None, "native/src/lib.rs");
+    // The list is the capability file's, and the origin is this launch's.
+    assert!(
+        lib.contains("include_str!(\"../capabilities/default.json\")"),
+        "{lib}"
+    );
+    assert!(
+        lib.contains("rahti_native::page_capability(PAGE_CAPABILITY, &origin)?"),
+        "{lib}"
+    );
+    assert!(lib.contains("app.add_capability(capability)?"), "{lib}");
+
+    // Before the window exists, so no page ever loads ahead of its grant, and
+    // a refused grant opens nothing.
+    let window = window_code();
+    let grant = window.find("grant_bridge(app, &url)?").expect("the grant");
+    let built = window
+        .find("WebviewWindowBuilder::new")
+        .expect("the window");
+    assert!(grant < built, "{window}");
+
+    // The development window and the packaged one are the same function, so
+    // neither has a wider grant than the other.
+    assert_eq!(lib.matches("add_capability").count(), 1, "{lib}");
+}
+
+#[test]
+fn the_window_stays_on_its_own_origin() {
+    let window = window_code();
+    // Scheme, host and port of the parsed URL. A prefix of its text also
+    // matches `http://127.0.0.1:1@other.example/` and every other program's
+    // loopback port, which is sent this application's cookies.
+    assert!(window.contains("let origin = url.origin();"), "{window}");
+    assert!(
+        window.contains("if target.origin() == origin {"),
+        "{window}"
+    );
+    assert!(!window.contains("starts_with"), "{window}");
+    assert!(!window.contains("to_string().starts_with"), "{window}");
+
+    let lib = shell_file(None, "native/src/lib.rs");
+    assert!(!lib.contains("starts_with(\"http://127.0.0.1:\")"), "{lib}");
+}
+
+#[test]
+fn a_page_cannot_open_a_second_window() {
+    // `window.open` and `<form target="_blank">` never reach the navigation
+    // hook. Left alone, a desktop WebView opens a popup with none of this
+    // window's rules.
+    let window = window_code();
+    let hook = window.find(".on_new_window(").expect("a new-window hook");
+    let hook = &window[hook..];
+    assert!(
+        hook.contains("tauri::webview::NewWindowResponse::Deny"),
+        "{hook}"
+    );
+    assert!(!hook.contains("NewWindowResponse::Allow"), "{hook}");
+    assert!(!hook.contains("NewWindowResponse::Create"), "{hook}");
+    // An ordinary web URL still reaches the user's browser; this
+    // application's own does not, where the launch gate would refuse it.
+    assert!(
+        hook.contains("if target.origin() != popup_origin {"),
+        "{hook}"
+    );
+    assert!(hook.contains("open_in_browser(&popup_handle"), "{hook}");
+
+    // Both hooks are in the Tauri this shell asks for.
+    let manifest = shell_file(None, "native/Cargo.toml");
+    assert!(
+        manifest.contains("tauri = { version = \"2.11\", features = [] }"),
+        "{manifest}"
+    );
 }

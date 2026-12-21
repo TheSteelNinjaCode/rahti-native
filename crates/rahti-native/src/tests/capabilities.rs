@@ -249,3 +249,66 @@ fn the_development_simulator_offers_exactly_this_allowlist() {
         .collect();
     assert_eq!(simulated, real);
 }
+
+/// What the generated shell writes, less the origin.
+const PAGE_FILE: &str = r#"{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What a page may ask for.",
+  "windows": ["main"],
+  "permissions": ["core:default", "allow-rahti-native-commands"]
+}"#;
+
+#[test]
+fn the_bridge_is_granted_to_the_one_origin_this_launch_serves() {
+    let capability = page_capability(PAGE_FILE, "http://127.0.0.1:49152").expect("an origin");
+    let capability: serde_json::Value = serde_json::from_str(&capability).unwrap();
+
+    // That origin and no other: not a wildcard port, and not the package's
+    // own bundled page, which the file already covers.
+    assert_eq!(
+        capability["remote"]["urls"],
+        serde_json::json!(["http://127.0.0.1:49152"])
+    );
+    assert_eq!(capability["local"], false);
+    // The permissions are the file's, so an application that added one to it
+    // has it here.
+    assert_eq!(
+        capability["permissions"],
+        serde_json::json!(["core:default", "allow-rahti-native-commands"])
+    );
+    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    // Beside the file's capability, not in place of it.
+    assert_eq!(capability["identifier"], "pages");
+    assert!(capability.get("$schema").is_none());
+}
+
+#[test]
+fn nothing_but_one_loopback_origin_is_granted_the_bridge() {
+    for origin in [
+        // Every port is every program on the machine that listens on one.
+        "http://127.0.0.1:*",
+        "http://127.0.0.1",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:70000",
+        "http://127.0.0.1:3000/",
+        "http://127.0.0.1:3000/path",
+        // Another host that starts the same way.
+        "http://127.0.0.1:1@evil.example",
+        "http://127.0.0.1.evil.example:3000",
+        "http://localhost:3000",
+        "https://127.0.0.1:3000",
+        "https://app.example.com",
+        "",
+    ] {
+        let error = page_capability(PAGE_FILE, origin).expect_err(origin);
+        assert_eq!(error.step, "capability", "{origin}");
+    }
+}
+
+#[test]
+fn a_capability_file_that_is_not_one_is_an_error_not_a_panic() {
+    assert!(page_capability("not json", "http://127.0.0.1:3000").is_err());
+    assert!(page_capability("[]", "http://127.0.0.1:3000").is_err());
+}

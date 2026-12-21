@@ -57,8 +57,8 @@ fn the_announcement_gives_the_port_and_keeps_no_token() {
     assert_eq!(server.port, 3000);
     assert_eq!(server.boot, "18a-10ca");
     assert_eq!(server.pid, 4242);
-    // Not the announced URL: the shell's capability file grants the bridge to
-    // `http://127.0.0.1:*`, and `localhost` is another origin.
+    // Not the announced URL: the shell grants the bridge to one
+    // `http://127.0.0.1:<port>` origin, and `localhost` is another origin.
     assert_eq!(server.device_url(), "http://127.0.0.1:3000");
     assert!(!format!("{server:?}").contains("secret"));
 

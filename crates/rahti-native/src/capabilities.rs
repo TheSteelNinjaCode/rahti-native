@@ -279,3 +279,56 @@ pub fn is_external_url(url: &str) -> bool {
         _ => false,
     }
 }
+
+/// The Tauri capability that gives one origin what `file` lists.
+///
+/// `file` is the shell's `capabilities/default.json`: the permissions a page
+/// may use, which is the application's to edit. `origin` is where this
+/// launch's pages are served — `http://127.0.0.1:<port>`, with the port the
+/// operating system assigned a moment ago — and the result is what the shell
+/// hands to Tauri once that port is known.
+///
+/// A file cannot say it. The port is new on every launch, so a file can only
+/// say "every loopback port", and every loopback port is every program on the
+/// machine that listens on one: a page any of them serves would hold the
+/// whole bridge. So the file names no remote origin at all, and this one does.
+///
+/// Anything that is not exactly one loopback origin is refused, a wildcard
+/// port included.
+pub fn page_capability(file: &str, origin: &str) -> Result<String, crate::NativeError> {
+    let fail = |message: String| crate::NativeError::new("capability", message);
+
+    if !is_loopback_origin(origin) {
+        return Err(fail(format!(
+            "`{origin}` is not one loopback origin (`http://127.0.0.1:<port>`), so the native \
+             bridge is not granted to it."
+        )));
+    }
+
+    let mut capability: serde_json::Value = serde_json::from_str(file)
+        .map_err(|e| fail(format!("capabilities/default.json is not JSON: {e}")))?;
+    let Some(fields) = capability.as_object_mut() else {
+        return Err(fail(
+            "capabilities/default.json is not one capability object.".to_string(),
+        ));
+    };
+    // Tauri keeps capabilities by identifier, and the file's own is taken.
+    fields.insert("identifier".to_string(), "pages".into());
+    fields.insert("local".to_string(), false.into());
+    fields.insert(
+        "remote".to_string(),
+        serde_json::json!({ "urls": [origin] }),
+    );
+    fields.remove("$schema");
+    Ok(capability.to_string())
+}
+
+/// `http://127.0.0.1:<port>` and nothing after it.
+fn is_loopback_origin(origin: &str) -> bool {
+    origin
+        .strip_prefix("http://127.0.0.1:")
+        .is_some_and(|port| {
+            port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|port| port != 0)
+        })
+}

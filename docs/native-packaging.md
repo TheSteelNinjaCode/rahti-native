@@ -441,10 +441,10 @@ tab:
 | Rust: an RPC, state, a route, `Cargo.toml` | The server is rebuilt on this machine and replaced; the page reloads when it is up. A compile error is shown over the page, and the old server keeps answering. |
 | `native/`, `rahti.native.json` | Run `dev` again: the shell is rebuilt and reinstalled. |
 
-The page has the real bridge. The shell grants its commands to
-`http://127.0.0.1:*`, which the forwarded address is, so `toast`, `share`,
-`haptic` and the rest do what they do in the package, and the simulated bridge
-stays out of the way.
+The page has the real bridge. The shell grants its commands to the one
+`http://127.0.0.1:<port>` origin its window opens on, which here is the
+forwarded address, so `toast`, `share`, `haptic` and the rest do what they do
+in the package, and the simulated bridge stays out of the way.
 
 Under `--detach`, the loop for whoever is not watching a terminal is:
 
@@ -836,7 +836,7 @@ directory, and cannot write to their installation directory at all.
 
 | | Windows | Android |
 | --- | --- | --- |
-| data | `%LOCALAPPDATA%\<identifier>` | internal files directory |
+| data | `%LOCALAPPDATA%\<identifier>` | the application's private data directory |
 | config | `%APPDATA%\<identifier>` | `<files>/config` |
 | cache | `%LOCALAPPDATA%\<identifier>\cache` | cache directory |
 
@@ -901,6 +901,23 @@ than flipping the manifest flag, which would have permitted it everywhere.
 
 It is reapplied on every Android build, because `gen/android` is regenerated
 rather than reviewed.
+
+### Android and backups
+
+Android copies an application's data to the user's cloud account, and to their
+next phone, unless the application says otherwise, and Tauri's generated
+manifest does not say. For a Rahti package that data is the session key and
+the local database, and a copy of the key is the ability to sign a session.
+
+So `cargo rahti native` turns both off, on every Android build:
+`android:allowBackup="false"` in the manifest, which ends cloud backup and
+`adb backup`, and data extraction rules that exclude every storage domain,
+which is what stops a device-to-device transfer from Android 12 on. A new
+phone gets a new installation: a new key, an empty local database, and a
+sign-in. What has to follow the user lives on a server.
+
+Data extraction rules the application already names in its manifest are left
+as they are.
 
 ### Android and the status bar
 
@@ -1089,9 +1106,10 @@ application storage, per installation.
 
 - **Windows**: encrypted with DPAPI before it is written. The blob is readable
   by that user account on that machine and by nobody else.
-- **Android**: in the internal files directory, which is the platform's own
-  per-application sandbox. Keystore-backed encryption on top of that needs
-  Kotlin and a plugin, and this is not one.
+- **Android**: in the application's private data directory, which is the
+  platform's own per-application sandbox, and which the package keeps out of
+  backups and device transfers (see "Android and backups"). Keystore-backed
+  encryption on top of that needs Kotlin and a plugin, and this is not one.
 
 A key file that cannot be decrypted — a restored profile, a recreated account
 — is replaced rather than fatal. The user is signed out; the application opens.
@@ -1136,10 +1154,18 @@ needs and which run nothing), and requires Trusted Types with the single
 `pulsepoint` policy
 — the same policy a web deployment sends. PulsePoint runs only the client
 registry the application compiled, served from this origin, so injected markup
-cannot run script and cannot load an attacker's file. An XSS here would reach
-the native bridge, which is why the policy stays this strict: a `security.csp`
-whose `script-src` has `'unsafe-eval'` or `'unsafe-inline'` is refused when the
-configuration is read.
+cannot run script and cannot load an attacker's file. `form-action 'self'`
+keeps a form from posting to another origin, which `default-src` does not
+cover, and `connect-src` allows a socket to the loopback address only.
+
+An XSS here would reach the native bridge, which is why the policy stays this
+strict. A `security.csp` that lets script run from anywhere but this origin is
+refused when the configuration is read: `'unsafe-eval'`, `'unsafe-inline'`,
+`*`, `http:`, `https:` or `data:` in `script-src`, `script-src-elem` or
+`script-src-attr`, or in `default-src` when no `script-src` is written, and a
+policy with neither `script-src` nor `default-src`. Directive names and
+keywords are read in any case, as a browser reads them. A named host
+(`https://cdn.example.com`) and `'wasm-unsafe-eval'` pass.
 
 ### The native command bridge
 
@@ -1172,6 +1198,16 @@ executables.
 A link to anywhere else opens in the user's browser and the window stays where
 it is. A privileged WebView that navigated to an external page would be running
 somebody else's HTML with the bridge attached.
+
+"Anywhere else" is any origin but the one this launch's server is on: scheme,
+host and port. Another port on `127.0.0.1` is another program on the machine,
+and a request to it would carry this application's cookies, so the window does
+not go there and the bridge is not granted to it. The port is assigned at
+launch, which is why `capabilities/default.json` names no origin: it is the
+list of what a page may ask for, and the shell grants that list to its own
+origin once the port is known. A page's `window.open(...)` opens no second
+window: an ordinary web URL goes to the user's browser, and anything else
+does nothing.
 
 The bridge also handles authored `<a target="_blank">` links. A new WebView is
 not supported consistently on Android and can be discarded on desktop, so an
@@ -1450,7 +1486,9 @@ environment on Android — its documented flow is to add a `signingConfigs` bloc
 to the generated Gradle file by hand — so `cargo rahti native` does that wiring
 for you on every Android build, writing the key's details to
 `native/gen/android/keystore.properties`. That file is inside the generated
-directory the shell's `.gitignore` excludes, and is named there as well.
+directory the shell's `.gitignore` excludes, and is named there as well. It is
+there for the length of the build and removed when the build ends, whether it
+built or not.
 
 This matters because the failure is silent: passing a keystore and assuming
 Tauri picks it up produces a release that builds fine and is **unsigned**,

@@ -100,6 +100,96 @@ fn an_empty_csp_is_refused() {
 }
 
 #[test]
+fn a_policy_that_lets_injected_markup_run_script_is_refused() {
+    // Each is read the way a browser reads it, and the message names the
+    // source that has to go.
+    for (policy, source) in [
+        (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'",
+            "'unsafe-inline'",
+        ),
+        (
+            "default-src 'self'; script-src 'self' 'unsafe-eval'",
+            "'unsafe-eval'",
+        ),
+        // `default-src` governs script when no `script-src` is written.
+        ("default-src 'self' 'unsafe-inline'", "'unsafe-inline'"),
+        ("default-src *", "*"),
+        // A narrower directive written first does not hide a wider one.
+        (
+            "script-src-attr 'none'; script-src 'self' 'unsafe-inline'",
+            "'unsafe-inline'",
+        ),
+        (
+            "script-src 'self'; script-src-elem 'self' 'unsafe-inline'",
+            "'unsafe-inline'",
+        ),
+        (
+            "script-src 'self'; script-src-attr 'unsafe-inline'",
+            "'unsafe-inline'",
+        ),
+        // Names and keywords are case-insensitive.
+        ("SCRIPT-SRC 'self' 'Unsafe-Inline'", "'Unsafe-Inline'"),
+        (
+            "Default-Src 'self'; Script-Src 'UNSAFE-EVAL'",
+            "'UNSAFE-EVAL'",
+        ),
+        // Every host, a whole scheme, or a URL that is itself the script.
+        ("script-src *", "*"),
+        ("script-src 'self' https:", "https:"),
+        ("script-src 'self' http:", "http:"),
+        ("script-src 'self' https://*", "https://*"),
+        ("script-src 'self' data:", "data:"),
+    ] {
+        let mut config = valid();
+        config.security.csp = policy.to_string();
+        let error = config.validate().expect_err(policy).to_string();
+        assert!(error.contains(&format!("`{source}`")), "{policy}: {error}");
+        assert!(error.contains("command bridge"), "{policy}: {error}");
+    }
+}
+
+#[test]
+fn a_policy_that_governs_no_script_is_refused() {
+    let mut config = valid();
+    config.security.csp = "img-src 'self'; style-src 'self'".to_string();
+    let error = config.validate().expect_err("nothing limits script");
+    assert!(error.to_string().contains("script-src 'self'"), "{error}");
+}
+
+#[test]
+fn a_policy_no_wider_than_this_origin_passes() {
+    for policy in [
+        default_csp(),
+        // What a page that compiles WebAssembly adds.
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'".to_string(),
+        // `default-src` alone governs script, and narrowly.
+        "default-src 'self'".to_string(),
+        // A wide source that runs nothing: `default-src` is not the script
+        // directive here, and a `style` attribute is not script.
+        "default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'".to_string(),
+        "script-src 'self' https://cdn.example.com".to_string(),
+    ] {
+        let mut config = valid();
+        config.security.csp = policy.clone();
+        assert!(config.validate().is_ok(), "{policy}");
+    }
+}
+
+#[test]
+fn the_default_policy_keeps_forms_and_sockets_on_this_machine() {
+    let csp = default_csp();
+    // `default-src` does not cover a form's target.
+    assert!(csp.contains("form-action 'self'"), "{csp}");
+    // A socket to the loopback origin, and to no other host.
+    assert!(csp.contains("ws://127.0.0.1:*"), "{csp}");
+    assert!(
+        !csp.split_whitespace().any(|source| source == "ws:"),
+        "{csp}"
+    );
+}
+
+#[test]
 fn a_min_sdk_below_tauris_floor_is_refused() {
     let mut config = valid();
     config.android.min_sdk = 21;

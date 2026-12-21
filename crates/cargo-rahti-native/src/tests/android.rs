@@ -123,6 +123,138 @@ fn a_manifest_this_tool_does_not_recognise_is_reported_rather_than_guessed_at() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// ------------------------------------------------------------- backups
+
+fn backup_rules(root: &std::path::Path) -> String {
+    std::fs::read_to_string(root.join("app/src/main/res/xml/rahti_data_extraction_rules.xml"))
+        .expect("the data extraction rules")
+}
+
+#[test]
+fn the_session_key_and_the_database_are_not_backed_up() {
+    // Tauri's manifest says nothing about backup, and Android's answer to
+    // nothing is yes: the key that signs every session, copied to a cloud
+    // account and to the user's next phone.
+    let root = generated("backup", TAURI_MANIFEST);
+    crate::run::keep_data_on_the_device(&root).expect("the patch applies");
+
+    let manifest = manifest_of(&root);
+    assert!(
+        manifest.contains(r#"android:allowBackup="false""#),
+        "{manifest}"
+    );
+    assert!(
+        manifest.contains(r#"android:dataExtractionRules="@xml/rahti_data_extraction_rules""#),
+        "{manifest}"
+    );
+    // Inside `<application>`, beside the attribute Tauri wrote.
+    let application = &manifest[manifest.find("<application").unwrap()..];
+    let application = &application[..application.find('>').unwrap()];
+    assert!(application.contains("android:allowBackup"), "{manifest}");
+    assert!(
+        application.contains("android:dataExtractionRules"),
+        "{manifest}"
+    );
+    assert!(
+        application.contains("android:usesCleartextTraffic"),
+        "{manifest}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_device_transfer_copies_nothing_either() {
+    // From Android 12 `allowBackup="false"` no longer stops a transfer to
+    // another phone; the rules do, for every place the data can be.
+    let root = generated("transfer", TAURI_MANIFEST);
+    crate::run::keep_data_on_the_device(&root).expect("the patch applies");
+
+    let rules = backup_rules(&root);
+    for section in ["cloud-backup", "device-transfer"] {
+        let start = rules.find(&format!("<{section}>")).expect(section);
+        let end = rules.find(&format!("</{section}>")).expect(section);
+        let body = &rules[start..end];
+        // `root` is where the session key and the SQLite file are.
+        for domain in ["root", "file", "database", "sharedpref", "external"] {
+            assert!(
+                body.contains(&format!(r#"<exclude domain="{domain}" path="." />"#)),
+                "{section} still copies `{domain}`: {rules}"
+            );
+        }
+        assert!(!body.contains("<include"), "{rules}");
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_manifest_that_turns_backup_on_is_turned_off() {
+    let root = generated(
+        "backup-on",
+        &TAURI_MANIFEST.replace(
+            "android:usesCleartextTraffic=",
+            "android:allowBackup=\"true\"\n        android:usesCleartextTraffic=",
+        ),
+    );
+    crate::run::keep_data_on_the_device(&root).expect("the patch applies");
+
+    let manifest = manifest_of(&root);
+    assert!(
+        !manifest.contains(r#"android:allowBackup="true""#),
+        "{manifest}"
+    );
+    assert_eq!(
+        manifest.matches("android:allowBackup=").count(),
+        1,
+        "{manifest}"
+    );
+    assert!(
+        manifest.contains(r#"android:allowBackup="false""#),
+        "{manifest}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn keeping_data_on_the_device_twice_adds_each_attribute_once() {
+    let root = generated("backup-twice", TAURI_MANIFEST);
+    crate::run::allow_loopback_cleartext(&root).expect("the network patch");
+    crate::run::keep_data_on_the_device(&root).expect("a first run");
+    let once = manifest_of(&root);
+
+    crate::run::keep_data_on_the_device(&root).expect("a second run");
+    crate::run::allow_loopback_cleartext(&root).expect("the network patch again");
+    assert_eq!(
+        manifest_of(&root),
+        once,
+        "the second run changed the manifest"
+    );
+    assert_eq!(once.matches("android:allowBackup=").count(), 1);
+    assert_eq!(once.matches("android:dataExtractionRules=").count(), 1);
+    assert_eq!(once.matches("android:networkSecurityConfig=").count(), 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_manifest_it_cannot_patch_says_what_backup_would_copy() {
+    let root = generated(
+        "backup-unknown",
+        "<?xml version=\"1.0\"?>\n<manifest><application /></manifest>\n",
+    );
+
+    let error = crate::run::keep_data_on_the_device(&root)
+        .expect_err("no anchor")
+        .to_string();
+    assert!(error.contains(r#"android:allowBackup="false""#), "{error}");
+    assert!(error.contains("android:dataExtractionRules"), "{error}");
+    assert!(error.contains("session key"), "{error}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ------------------------------------------------------- release signing
 
 /// Tauri 2's generated Gradle file, in the shape the signing patch anchors on.
@@ -388,6 +520,31 @@ fn no_keystore_configured_changes_nothing() {
 
     assert_eq!(gradle_of(&root), TAURI_GRADLE);
     assert!(!root.join("keystore.properties").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_keys_passwords_do_not_outlive_the_build() {
+    // Ignored by git is not gone: a workspace is cached by CI, zipped and
+    // uploaded, and until the next unsigned build this file was in it.
+    let root = with_gradle("signing-forgotten");
+    let _signing = Signing::set(&root);
+    crate::run::configure_signing(&root).expect("a signed build");
+    assert!(root.join("keystore.properties").exists());
+
+    crate::run::forget_signing(&root).expect("the build ended");
+    assert!(!root.join("keystore.properties").exists());
+
+    // The Gradle file reads the properties only when they are there, so the
+    // project still configures, and a build that never wrote a key (or one
+    // already cleaned up) has nothing to remove and says nothing.
+    assert!(
+        gradle_of(&root).contains("if (f.exists()) { f.inputStream().use { load(it) } }"),
+        "{}",
+        gradle_of(&root)
+    );
+    crate::run::forget_signing(&root).expect("nothing to remove");
 
     let _ = std::fs::remove_dir_all(&root);
 }

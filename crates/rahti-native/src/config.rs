@@ -429,23 +429,85 @@ impl Default for SecurityConfig {
 /// what a web deployment of the application sends.
 ///
 /// The rest: `connect-src` covers `pp.rpc`, the streaming responses and the
-/// WebSocket — `ws:` because the socket is on the loopback origin, which is
-/// not TLS. `img-src data:` is what an inline SVG data URI needs;
+/// WebSocket — `ws://127.0.0.1:*` because the socket is on the loopback
+/// origin, which is not TLS, and the port is the operating system's to pick
+/// at launch. `img-src data:` is what an inline SVG data URI needs;
 /// `style-src 'unsafe-inline'` is what a `style` attribute needs, which
-/// PulsePoint writes when a binding targets one.
+/// PulsePoint writes when a binding targets one. `form-action 'self'` keeps a
+/// form from posting to another origin: `default-src` does not cover it, and
+/// another loopback port is another program that would be sent this
+/// application's cookies.
 pub fn default_csp() -> String {
     "default-src 'self'; \
      script-src 'self'; \
      style-src 'self' 'unsafe-inline'; \
      img-src 'self' data: blob:; \
      font-src 'self' data:; \
-     connect-src 'self' ws: http://127.0.0.1:*; \
+     connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:*; \
+     form-action 'self'; \
      frame-ancestors 'none'; \
      object-src 'none'; \
      base-uri 'self'; \
      require-trusted-types-for 'script'; \
      trusted-types pulsepoint"
         .to_string()
+}
+
+/// What in a policy lets script run that the application did not compile.
+enum ScriptHole {
+    /// No directive governs script at all.
+    Unrestricted,
+    /// A directive that governs script names a source wider than this origin.
+    Source { directive: String, source: String },
+}
+
+/// The first way `csp` lets injected markup run script, if it has one.
+///
+/// Read the way a browser reads it: directive names and keywords in any
+/// case, `script-src-elem` and `script-src-attr` beside `script-src`, and
+/// `default-src` standing in for a `script-src` that is not there.
+fn script_hole(csp: &str) -> Option<ScriptHole> {
+    let directives: Vec<(String, &str)> = csp
+        .split(';')
+        .filter_map(|directive| {
+            let directive = directive.trim();
+            let name = directive.split_whitespace().next()?;
+            Some((name.to_ascii_lowercase(), directive))
+        })
+        .collect();
+    let has = |wanted: &str| directives.iter().any(|(name, _)| name == wanted);
+    if !has("script-src") && !has("default-src") {
+        return Some(ScriptHole::Unrestricted);
+    }
+
+    let fallback = !has("script-src");
+    directives
+        .iter()
+        .filter(|(name, _)| {
+            matches!(
+                name.as_str(),
+                "script-src" | "script-src-elem" | "script-src-attr"
+            ) || (fallback && name == "default-src")
+        })
+        .find_map(|(_, directive)| {
+            let source = directive.split_whitespace().skip(1).find(|source| {
+                matches!(
+                    source.to_ascii_lowercase().as_str(),
+                    "'unsafe-eval'"
+                        | "'unsafe-inline'"
+                        | "*"
+                        | "http:"
+                        | "https:"
+                        | "http://*"
+                        | "https://*"
+                        | "data:"
+                )
+            })?;
+            Some(ScriptHole::Source {
+                directive: directive.to_string(),
+                source: source.to_string(),
+            })
+        })
 }
 
 fn yes() -> bool {
@@ -594,29 +656,24 @@ impl NativeConfig {
         }
 
         // A script source wider than the application needs is an XSS with the
-        // native command bridge in reach. Nothing in a Rahti page needs either.
-        let scripts = self
-            .security
-            .csp
-            .split(';')
-            .map(str::trim)
-            .find(|directive| directive.starts_with("script-src"));
-        if let Some(scripts) = scripts
-            && let Some(source) = scripts
-                .split_whitespace()
-                .find(|source| matches!(*source, "'unsafe-eval'" | "'unsafe-inline'"))
-        {
-            return Err(fail(format!(
-                "`security.csp` has `{scripts}`, and `{source}` lets injected markup run \
+        // native command bridge in reach. Nothing in a Rahti page needs one.
+        match script_hole(&self.security.csp) {
+            Some(ScriptHole::Unrestricted) => Err(fail(
+                "`security.csp` has neither `script-src` nor `default-src`, so it limits no \
+                 script at all — in a native shell, script that reaches the command bridge.\n  \
+                 Add `script-src 'self'`, or remove the field to take the default."
+                    .to_string(),
+            )),
+            Some(ScriptHole::Source { directive, source }) => Err(fail(format!(
+                "`security.csp` has `{directive}`, and `{source}` lets injected markup run \
                  script — in a native shell, script that reaches the command bridge.\n  \
-                 A Rahti page needs neither: PulsePoint runs only the client code the \
+                 A Rahti page needs no such source: PulsePoint runs only the client code the \
                  application compiled, from this origin.\n  \
-                 Remove `{source}` from `script-src`. A page that compiles WebAssembly \
+                 Remove `{source}` from that directive. A page that compiles WebAssembly \
                  adds `'wasm-unsafe-eval'`, which allows that and nothing else."
-            )));
+            ))),
+            None => Ok(()),
         }
-
-        Ok(())
     }
 
     fn check_development_env(&self, name: &str) -> Result<(), String> {

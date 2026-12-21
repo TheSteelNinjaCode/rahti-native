@@ -212,6 +212,11 @@ fn build_phases(
         None => args.format,
     };
 
+    // From before the key is written: a failure on any line below, not only
+    // the build's own, must not leave its passwords in the project.
+    let _signing = (args.target == Platform::Android)
+        .then(|| SigningOnDisk(project.native_dir().join("gen/android")));
+
     let mut signer = None;
     let mut command = match args.target {
         Platform::Android => {
@@ -266,13 +271,24 @@ fn build_phases(
     };
     let watcher = progress.clone();
     let mut compiled = false;
-    let status = crate::progress::run_logged(command, log, move |line| {
+    let ran = crate::progress::run_logged(command, log, move |line| {
         if !compiled && line.contains("Finished `") {
             compiled = true;
             set_phase(&watcher, bundler);
         }
-    })
-    .map_err(|e| {
+    });
+    // The key's passwords were Gradle's to read, and Gradle has ended, however
+    // it ended. Before either failure below returns, so a build that failed
+    // leaves them behind no more than one that succeeded.
+    let forgotten = match args.target {
+        Platform::Android => forget_signing(&project.native_dir().join("gen/android")),
+        _ => Ok(()),
+    };
+    if let (Err(e), false) = (&forgotten, matches!(&ran, Ok(status) if status.success())) {
+        // The build's own failure is the one reported; this one is not lost.
+        println!("  {e}");
+    }
+    let status = ran.map_err(|e| {
         NativeError::new(
             "tauri",
             format!(
@@ -291,6 +307,7 @@ fn build_phases(
             ),
         ));
     }
+    forgotten?;
 
     let (built, searched) = find_artifacts(project, args, abi, format, started);
     let artifacts = publish_packages(project, config, args, &built, &searched)?;
@@ -526,6 +543,7 @@ fn ensure_android_project(
     // than reviewed, and a patch that only ran once would be gone the first
     // time somebody deleted it.
     allow_loopback_cleartext(&generated)?;
+    keep_data_on_the_device(&generated)?;
     install_android_icons(project, &generated)?;
     keep_clear_of_system_bars(&generated)?;
     // After the insets: an older activity has no `onCreate` until they add it.
@@ -738,7 +756,9 @@ fn walk(dir: &Path) -> Result<Vec<PathBuf>, NativeError> {
 /// Into `gen/android/keystore.properties`, which is inside the generated
 /// directory the shell's `.gitignore` excludes, and which is additionally
 /// named there. They are never written to `rahti.native.json`, never to
-/// `tauri.conf.json`, and never printed.
+/// `tauri.conf.json`, and never printed. The file is there for the length of
+/// the build and removed when Gradle ends ([`forget_signing`]): an ignored
+/// file is still a file in a workspace that gets cached, zipped and uploaded.
 ///
 /// With nothing configured, a `--debug` build is signed with Android's debug
 /// key as usual and a release build is unsigned — and a `keystore.properties`
@@ -747,6 +767,32 @@ fn walk(dir: &Path) -> Result<Vec<PathBuf>, NativeError> {
 #[cfg(test)]
 pub(crate) fn configure_signing(generated: &Path) -> Result<(), NativeError> {
     configure_signing_with(generated, signing_key()?.as_ref())
+}
+
+/// Take the signing key's passwords back out of the generated project.
+///
+/// Called when the Android build has ended, whether it built or not. The
+/// Gradle file reads `keystore.properties` only if it is there, so a project
+/// opened in Android Studio afterwards still configures, with no release key.
+pub(crate) fn forget_signing(generated: &Path) -> Result<(), NativeError> {
+    let properties_path = generated.join("keystore.properties");
+    match std::fs::remove_file(&properties_path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(NativeError::io("android", &properties_path, e)),
+    }
+}
+
+/// The generated Android project while a build may have a key written in it.
+///
+/// Dropping it is [`forget_signing`], for the ways out of a build that are
+/// not the build ending: a patch that refused, tooling that was not found.
+struct SigningOnDisk(PathBuf);
+
+impl Drop for SigningOnDisk {
+    fn drop(&mut self) {
+        let _ = forget_signing(&self.0);
+    }
 }
 
 /// `configure_signing` with the key already chosen: the configured one, this
@@ -1252,6 +1298,113 @@ pub(crate) fn allow_loopback_cleartext(generated: &Path) -> Result<(), NativeErr
         .map_err(|e| NativeError::io("android", &manifest_path, e))?;
 
     println!("  android: allowed cleartext to the loopback server only");
+    Ok(())
+}
+
+const BACKUP_RULES: &str = "app/src/main/res/xml/rahti_data_extraction_rules.xml";
+
+/// Keep the installation's data out of backups and device transfers.
+///
+/// ## Why
+///
+/// Android backs an application's data up to the user's cloud account, and
+/// copies it to their next phone, unless the application says otherwise — and
+/// Tauri's manifest does not say. That data is the session key and the local
+/// database. The key is generated on the device and is the reason a session
+/// cookie is believed, so a copy of it anywhere else is the ability to sign
+/// one: in a cloud backup, on a second phone that now shares the first one's
+/// key, or in an `adb backup` taken from an unlocked phone.
+///
+/// ## Why two settings
+///
+/// `allowBackup="false"` ends cloud backup and `adb backup` on every version.
+/// From Android 12 it no longer stops a device-to-device transfer, which the
+/// data extraction rules do: they exclude every storage domain from both.
+///
+/// Idempotent: the rules file is rewritten (it is this tool's), and each
+/// manifest attribute is added only when absent. Data extraction rules the
+/// application already names are left as they are.
+pub(crate) fn keep_data_on_the_device(generated: &Path) -> Result<(), NativeError> {
+    const RULES: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by `cargo rahti native`. Do not edit: it is rewritten on every
+     Android build.
+
+     The session key and the local database belong to this installation.
+     Nothing of the application's is copied to a cloud backup or to another
+     device. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>
+"#;
+    const ALLOW_BACKUP: &str = "android:allowBackup=\"false\"";
+    const EXTRACTION_RULES: &str =
+        "android:dataExtractionRules=\"@xml/rahti_data_extraction_rules\"";
+
+    let rules_path = generated.join(BACKUP_RULES);
+    if let Some(parent) = rules_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| NativeError::io("android", parent, e))?;
+    }
+    std::fs::write(&rules_path, RULES).map_err(|e| NativeError::io("android", &rules_path, e))?;
+
+    let manifest_path = generated.join("app/src/main/AndroidManifest.xml");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| NativeError::io("android", &manifest_path, e))?;
+
+    // A manifest that turns backup on is turned off rather than left: there
+    // is nothing in this package that is safe to copy.
+    let mut patched = manifest.replace("android:allowBackup=\"true\"", ALLOW_BACKUP);
+
+    let missing: Vec<&str> = [
+        ("android:allowBackup=", ALLOW_BACKUP),
+        ("android:dataExtractionRules=", EXTRACTION_RULES),
+    ]
+    .into_iter()
+    .filter(|(attribute, _)| !patched.contains(attribute))
+    .map(|(_, written)| written)
+    .collect();
+
+    if !missing.is_empty() {
+        // The same anchor as the network-security patch, for the same reason.
+        const ANCHOR: &str = "android:usesCleartextTraffic=";
+        let Some(at) = patched.find(ANCHOR) else {
+            return Err(NativeError::at(
+                "android",
+                &manifest_path,
+                format!(
+                    "this Android manifest is not one `cargo rahti native` recognises, so the \
+                     installation's data was not kept out of backups.\n  \
+                     Add this to its `<application>` element by hand, or Android copies the \
+                     session key and the database to the user's cloud account and next \
+                     phone:\n    {}",
+                    missing.join("\n    ")
+                ),
+            ));
+        };
+        let attributes: String = missing
+            .iter()
+            .map(|attribute| format!("{attribute}\n        "))
+            .collect();
+        patched.insert_str(at, &attributes);
+    }
+
+    if patched != manifest {
+        std::fs::write(&manifest_path, patched)
+            .map_err(|e| NativeError::io("android", &manifest_path, e))?;
+        println!("  android: kept the installation's data out of backups and transfers");
+    }
     Ok(())
 }
 

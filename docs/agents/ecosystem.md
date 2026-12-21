@@ -130,7 +130,8 @@ How a page boots: `public/js/main.js` imports the runtime, then
 `/_rahti/client.js` (the registry compiled from every `html!` binding,
 handler and script), then calls `pp.mount()`. The browser compiles nothing,
 which is why `script-src 'self'` is enough and `NativeConfig::validate` can
-refuse `'unsafe-eval'` and `'unsafe-inline'`.
+refuse `'unsafe-eval'`, `'unsafe-inline'` and every source wider than a named
+host.
 
 What matters to this repository:
 
