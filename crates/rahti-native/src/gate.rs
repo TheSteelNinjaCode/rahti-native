@@ -15,8 +15,9 @@
 //!
 //! ## The answer, and why it is this one
 //!
-//! A random token is minted per launch. The host opens
-//! `http://127.0.0.1:<port>/?__rahti_native=<token>`; this layer recognizes
+//! A random token is minted per launch. The host opens the launch URL, its
+//! origin (see [`crate::installation_host`]) with `/?__rahti_native=<token>`;
+//! this layer recognizes
 //! it, sets it as a cookie, and redirects to the clean URL. Every later
 //! request — pages, assets, `pp.rpc`, a streaming response, a multipart
 //! upload, a WebSocket handshake — carries the cookie because the browser

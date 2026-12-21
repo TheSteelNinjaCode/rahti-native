@@ -107,7 +107,7 @@ async fn rpcs(request: axum::extract::Request) -> axum::response::Response {
 }
 
 /// The router, with the layers codegen emits and the two a native shell adds.
-fn router(public: &std::path::Path) -> Router {
+fn router(public: &std::path::Path, origin: &str) -> Router {
     let app = Router::new()
         .route("/", get(page))
         .route("/", post(rpcs))
@@ -116,9 +116,9 @@ fn router(public: &std::path::Path) -> Router {
         .fallback_service(tower_http::services::ServeDir::new(public))
         .layer(rahti::csrf());
 
-    // Exactly what the generated shell does: the gate outermost, the security
-    // headers under it.
-    rahti_native::secure(app, true)
+    // Exactly what the generated shell does: the host check outermost, the
+    // gate under it, the security headers under that.
+    rahti_native::secure_at(app, true, origin)
 }
 
 // ------------------------------------------------------------ the client
@@ -131,9 +131,14 @@ fn router(public: &std::path::Path) -> Router {
 /// one at a time.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// A host name of the shape `rahti_native::installation_host` writes.
+const HOST: &str = "app-0123456789abcdef0123456789abcdef.localhost";
+
 struct Packaged {
     server: RunningServer,
     addr: SocketAddr,
+    /// `http://<HOST>:<port>`: where a WebView is pointed.
+    origin: String,
     cookies: HashMap<String, String>,
     _assets: TempDir,
     /// Held for the life of the test — see [`ONE_AT_A_TIME`].
@@ -154,12 +159,14 @@ impl Packaged {
 
         let server = EmbeddedServer::bind().await.expect("a loopback listener");
         let addr = server.addr();
-        let server = server.serve(router(assets.path()));
+        let origin = server.origin(HOST);
+        let server = server.serve(router(assets.path(), &origin));
         server.wait_until_ready().await.expect("a ready server");
 
         let mut packaged = Packaged {
             server,
             addr,
+            origin,
             cookies: HashMap::new(),
             _assets: assets,
             _exclusive: exclusive,
@@ -171,7 +178,7 @@ impl Packaged {
     /// What the shell does first: open the launch URL, take the cookie, follow
     /// the redirect to the clean one.
     async fn launch(&mut self) {
-        let url = LaunchToken::launch_url(&format!("http://127.0.0.1:{}", self.addr.port()));
+        let url = LaunchToken::launch_url(&self.origin);
         let path = url.split_once("/?").map(|(_, q)| format!("/?{q}")).unwrap();
 
         let response = self.send(Request::get(&path)).await;
@@ -180,7 +187,13 @@ impl Packaged {
         assert!(self.cookies.contains_key(LAUNCH_PARAM));
     }
 
-    async fn send(&mut self, mut request: Request) -> Response {
+    async fn send(&mut self, request: Request) -> Response {
+        let origin = self.origin.clone();
+        self.send_as(request, &origin).await
+    }
+
+    /// The same request and the same cookies, naming `origin`'s host.
+    async fn send_as(&mut self, mut request: Request, origin: &str) -> Response {
         if !self.cookies.is_empty() {
             let jar: Vec<String> = self
                 .cookies
@@ -189,7 +202,7 @@ impl Packaged {
                 .collect();
             request.headers.push(("Cookie".into(), jar.join("; ")));
         }
-        let response = request.send(self.addr).await;
+        let response = request.send(self.addr, origin).await;
         for (name, value) in &response.set_cookies {
             self.cookies.insert(name.clone(), value.clone());
         }
@@ -242,13 +255,16 @@ impl Request {
         }
     }
 
-    async fn send(self, addr: SocketAddr) -> Response {
+    /// To the socket at `addr`, naming `origin`'s host: what a WebView does
+    /// with a name under `localhost`, which it resolves to loopback itself.
+    async fn send(self, addr: SocketAddr, origin: &str) -> Response {
         let mut stream = tokio::net::TcpStream::connect(addr)
             .await
             .expect("a connection");
 
         let mut head = format!("{} {} HTTP/1.1\r\n", self.method, self.path);
-        head.push_str("Host: 127.0.0.1\r\nConnection: close\r\n");
+        let authority = origin.trim_start_matches("http://");
+        head.push_str(&format!("Host: {authority}\r\nConnection: close\r\n"));
         for (name, value) in &self.headers {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
@@ -408,7 +424,9 @@ async fn a_static_asset_is_served_from_an_absolute_packaged_path() {
 #[tokio::test]
 async fn the_compiled_client_registry_is_served_behind_the_launch_gate() {
     let mut app = Packaged::start().await;
-    let denied = Request::get(rahti::client::PATH).send(app.addr).await;
+    let denied = Request::get(rahti::client::PATH)
+        .send(app.addr, &app.origin)
+        .await;
     assert_eq!(denied.status, 403);
 
     let response = app.send(Request::get(rahti::client::PATH)).await;
@@ -534,7 +552,8 @@ async fn a_socket_handshake_upgrades_and_carries_a_message() {
     use futures_util::{SinkExt, StreamExt};
 
     let app = Packaged::start().await;
-    let origin = format!("http://127.0.0.1:{}", app.addr.port());
+    let origin = app.origin.clone();
+    let authority = origin.trim_start_matches("http://");
 
     // Cookies on a handshake are what the gate needs and what a header scheme
     // could not have supplied — this is the case that decided the design.
@@ -545,13 +564,10 @@ async fn a_socket_handshake_upgrades_and_carries_a_message() {
         .collect();
 
     let request = http::Request::builder()
-        .uri(format!(
-            "ws://127.0.0.1:{}/__pulsepoint/ws?name=echo",
-            app.addr.port()
-        ))
-        .header("Host", format!("127.0.0.1:{}", app.addr.port()))
+        .uri(format!("ws://{authority}/__pulsepoint/ws?name=echo"))
+        .header("Host", authority)
         // Same-origin: `rahti::ws` refuses a handshake from anywhere else, and
-        // a loopback origin has to satisfy that like any other.
+        // this installation's origin has to satisfy that like any other.
         .header("Origin", &origin)
         .header("Cookie", jar.join("; "))
         .header("Connection", "Upgrade")
@@ -564,7 +580,12 @@ async fn a_socket_handshake_upgrades_and_carries_a_message() {
         .body(())
         .expect("a handshake request");
 
-    let (mut socket, response) = tokio_tungstenite::connect_async(request)
+    // Over a connection to the socket itself, as a WebView makes one: the
+    // name is never handed to a resolver.
+    let stream = tokio::net::TcpStream::connect(app.addr)
+        .await
+        .expect("a connection");
+    let (mut socket, response) = tokio_tungstenite::client_async(request, stream)
         .await
         .expect("the socket upgraded");
     assert_eq!(response.status().as_u16(), 101);
@@ -621,4 +642,100 @@ async fn the_host_stops_the_server_when_the_window_closes() {
         }
     };
     assert!(stopped, "the server was still answering after shutdown");
+}
+
+#[tokio::test]
+async fn the_server_answers_to_its_own_name_and_to_no_other() {
+    // A cookie belongs to a host and not to a port. If a page could be had
+    // from `127.0.0.1:<port>`, its cookies would be `127.0.0.1`'s, and a link
+    // to any other loopback port would carry them to another program.
+    let mut app = Packaged::start().await;
+    let port = app.addr.port();
+
+    let launch = LaunchToken::launch_url(&app.origin);
+    let launch_path = launch
+        .split_once("/?")
+        .map(|(_, q)| format!("/?{q}"))
+        .unwrap();
+
+    for other in [
+        format!("http://127.0.0.1:{port}"),
+        format!("http://localhost:{port}"),
+        format!("http://app-ffffffffffffffffffffffffffffffff.localhost:{port}"),
+        format!("http://evil.example:{port}"),
+        // The right name on a port that is not this server's.
+        format!("http://{HOST}:1"),
+        format!("http://{HOST}"),
+    ] {
+        // With this launch's cookies, and again with the launch URL itself:
+        // neither is answered, and the gate sets no cookie for that host.
+        let with_cookies = app.send_as(Request::get("/"), &other).await;
+        assert_eq!(with_cookies.status, 403, "{other} was answered");
+
+        let launched = Request::get(&launch_path).send(app.addr, &other).await;
+        assert_eq!(launched.status, 403, "{other} was let in by the launch URL");
+        assert!(
+            launched.set_cookies.is_empty(),
+            "{other} was given a cookie"
+        );
+    }
+
+    // Its own name, in any case, is.
+    let own = app
+        .origin
+        .to_ascii_uppercase()
+        .replace("HTTP://", "http://");
+    assert_eq!(app.send_as(Request::get("/"), &own).await.status, 200);
+
+    app.server.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
+async fn no_cookie_is_shared_with_another_host() {
+    // A `Domain` attribute would widen a cookie to every name under it, and
+    // `localhost` is a name every program on the machine can serve under.
+    let exclusive = ONE_AT_A_TIME.lock().await;
+    let assets = TempDir::new("assets");
+    let server = EmbeddedServer::bind().await.expect("a loopback listener");
+    let addr = server.addr();
+    let origin = server.origin(HOST);
+    let server = server.serve(router(assets.path(), &origin));
+    server.wait_until_ready().await.expect("a ready server");
+
+    let launch = LaunchToken::launch_url(&origin);
+    let path = launch
+        .split_once("/?")
+        .map(|(_, q)| format!("/?{q}"))
+        .unwrap();
+    let admitted = Request::get(&path).send(addr, &origin).await;
+    assert_eq!(admitted.status, 303);
+
+    let jar: Vec<String> = admitted
+        .set_cookies
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    let mut page = Request::get("/");
+    page.headers.push(("Cookie".into(), jar.join("; ")));
+    let page = page.send(addr, &origin).await;
+    assert_eq!(page.status, 200);
+
+    for response in [&admitted, &page] {
+        for (name, value) in &response.headers {
+            if name.eq_ignore_ascii_case("set-cookie") {
+                assert!(
+                    !value.to_ascii_lowercase().contains("domain="),
+                    "a cookie names a domain: {value}"
+                );
+            }
+        }
+    }
+    // And a page's address is not sent to another site.
+    assert_eq!(
+        page.header("referrer-policy").as_deref(),
+        Some("no-referrer")
+    );
+
+    server.shutdown(Duration::from_secs(5)).await.unwrap();
+    drop(exclusive);
 }

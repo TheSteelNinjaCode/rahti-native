@@ -892,12 +892,13 @@ looks at the host path and so never depends on the machine that built it.
 Android refuses cleartext HTTP by default, and Tauri's generated project sets
 `usesCleartextTraffic="false"` for release builds — right for Tauri, which
 serves through an asset protocol, and wrong for Rahti, which serves itself over
-`http://127.0.0.1`.
+`http` on the loopback address.
 
 So `cargo rahti native` writes a network security config into the generated
 Android project and points the manifest at it. Cleartext stays refused for
-every host except the loopback addresses the embedded server binds — narrower
-than flipping the manifest flag, which would have permitted it everywhere.
+every host except `127.0.0.1` and the names under `localhost`, which are the
+loopback address — narrower than flipping the manifest flag, which would have
+permitted it everywhere.
 
 It is reapplied on every Android build, because `gen/android` is regenerated
 rather than reviewed.
@@ -1124,8 +1125,22 @@ session, an upload endpoint and a database, offered to all of them.
 
 - The listener binds `127.0.0.1` and there is no API to bind anything else.
 - The port is assigned by the operating system.
+- The pages are served from a host name that is the installation's own:
+  `http://app-<random>.localhost:<port>`. The name is generated on the device
+  at first launch and kept beside the session key, and a WebView resolves any
+  name under `localhost` to the loopback address by itself, so it is the same
+  socket. A cookie belongs to a host, not to a port: served from `127.0.0.1`,
+  a page that followed a link to another loopback port would send the session
+  to whatever program listens there. From its own host, a request to
+  `127.0.0.1` or `localhost` on any port carries none of them. The server
+  answers to that name only, and a request that names `127.0.0.1` gets a
+  bodyless 403.
+
+  The name is only as private as the pages keep it. Every response carries
+  `Referrer-Policy: no-referrer`, so a request to another site does not
+  include it; do not send `location.origin` anywhere yourself.
 - `security.loopbackToken` (on by default) mints a token per launch. The shell
-  opens `http://127.0.0.1:<port>/?__rahti_native=<token>`; the gate turns it
+  opens `http://app-<random>.localhost:<port>/?__rahti_native=<token>`; the gate turns it
   into an `HttpOnly; SameSite=Strict` cookie and redirects to the clean URL.
   Everything after that carries the cookie because browsers carry cookies —
   pages, assets, `pp.rpc`, streaming responses, multipart uploads and the
@@ -1144,7 +1159,7 @@ session, an upload endpoint and a database, offered to all of them.
 ### Content-Security-Policy
 
 Served by the embedded server as a response header, because that is the only
-policy a browser applies to a page on a `http://127.0.0.1` origin. `security.csp`
+policy a browser applies to a page served over `http`. `security.csp`
 is the value; the copy in `tauri.conf.json` covers the shell's own placeholder
 document.
 
@@ -1156,7 +1171,7 @@ needs and which run nothing), and requires Trusted Types with the single
 registry the application compiled, served from this origin, so injected markup
 cannot run script and cannot load an attacker's file. `form-action 'self'`
 keeps a form from posting to another origin, which `default-src` does not
-cover, and `connect-src` allows a socket to the loopback address only.
+cover, and `connect-src` allows a socket to a name under `localhost` only.
 
 An XSS here would reach the native bridge, which is why the policy stays this
 strict. A `security.csp` that lets script run from anywhere but this origin is
@@ -1201,8 +1216,8 @@ somebody else's HTML with the bridge attached.
 
 "Anywhere else" is any origin but the one this launch's server is on: scheme,
 host and port. Another port on `127.0.0.1` is another program on the machine,
-so the window does not show its pages and the bridge is not granted to it. The
-port is assigned at
+so the window does not show its pages, the bridge is not granted to it, and a
+request to it carries none of this application's cookies. The port is assigned at
 launch, which is why `capabilities/default.json` names no origin: it is the
 list of what a page may ask for, and the shell grants that list to its own
 origin once the port is known. A page's `window.open(...)` opens no second

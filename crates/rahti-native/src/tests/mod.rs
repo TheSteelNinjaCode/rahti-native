@@ -10,6 +10,7 @@ mod config;
 mod development;
 mod gate;
 mod headers;
+mod host;
 mod paths;
 mod secret;
 mod server;

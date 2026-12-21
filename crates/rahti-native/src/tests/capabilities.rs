@@ -298,6 +298,15 @@ fn nothing_but_one_loopback_origin_is_granted_the_bridge() {
         "http://127.0.0.1:1@evil.example",
         "http://127.0.0.1.evil.example:3000",
         "http://localhost:3000",
+        // Another name under `localhost` is another program's.
+        "http://evil.localhost:3000",
+        "http://tauri.localhost:3000",
+        "http://app-0123456789abcdef0123456789abcdef.localhost",
+        "http://app-0123456789abcdef0123456789abcdef.localhost:0",
+        "http://app-0123456789abcdef0123456789abcdef.localhost:3000/",
+        "http://app-0123456789abcdef0123456789abcdef.localhost.evil.example:3000",
+        "http://x@app-0123456789abcdef0123456789abcdef.localhost:3000",
+        "https://app-0123456789abcdef0123456789abcdef.localhost:3000",
         "https://127.0.0.1:3000",
         "https://app.example.com",
         "",
@@ -311,4 +320,15 @@ fn nothing_but_one_loopback_origin_is_granted_the_bridge() {
 fn a_capability_file_that_is_not_one_is_an_error_not_a_panic() {
     assert!(page_capability("not json", "http://127.0.0.1:3000").is_err());
     assert!(page_capability("[]", "http://127.0.0.1:3000").is_err());
+}
+
+#[test]
+fn the_bridge_is_granted_to_the_installations_own_host() {
+    // Where a packaged application's pages are: `rahti_native::installation_host`
+    // on the port that bound.
+    let origin = "http://app-0123456789abcdef0123456789abcdef.localhost:54321";
+    let capability: serde_json::Value =
+        serde_json::from_str(&page_capability(PAGE_FILE, origin).expect("a capability")).unwrap();
+    assert_eq!(capability["remote"]["urls"], serde_json::json!([origin]));
+    assert_eq!(capability["local"], false);
 }

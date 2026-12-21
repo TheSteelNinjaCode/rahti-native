@@ -12,7 +12,7 @@
 //! every one of those, and would be a different protocol wearing the same
 //! names. Keeping HTTP keeps the application identical on both sides.
 //!
-//! ## Two rules, both about the address
+//! ## Three rules, all about the address
 //!
 //! **Loopback only.** [`EmbeddedServer::bind`] binds `127.0.0.1` and offers no
 //! way to bind anything else. A packaged application that bound the configured
@@ -23,6 +23,11 @@
 //! **A port the operating system picks.** Port `0` asks for a free one. A
 //! fixed port collides with whatever else holds it, and two copies of the
 //! application could not run at once.
+//!
+//! **A name of its own.** The socket is `127.0.0.1`; the origin a page is on
+//! is [`EmbeddedServer::origin`], this installation's host name on that port,
+//! because a cookie belongs to a host and `127.0.0.1` is every program's. See
+//! [`crate::installation_host`].
 //!
 //! ## Bind, then serve, then navigate
 //!
@@ -98,15 +103,24 @@ impl EmbeddedServer {
         self.addr.port()
     }
 
-    /// Where to point the WebView.
+    /// The loopback address that bound, as a URL.
     ///
-    /// `127.0.0.1` rather than `localhost`: the name resolves to both stacks
-    /// and a WebView that tried `::1` first would spend a timeout on every
-    /// launch reaching a server that is not there. It is also the origin the
-    /// document will be on, and an origin that is decided by a resolver is one
-    /// that CSRF and the socket handshake's origin check cannot rely on.
+    /// The address of the socket, not where a page is served: a router behind
+    /// [`crate::secure_at`] refuses a request that names it. See
+    /// [`origin`](Self::origin).
     pub fn base_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.addr.port())
+    }
+
+    /// The origin the WebView is pointed at: `host` on the port that bound.
+    ///
+    /// `host` is [`crate::installation_host`]. A WebView resolves a name under
+    /// `localhost` to the loopback address itself, so this is the socket above
+    /// and no resolver decides it; and the router behind
+    /// [`crate::secure_at`] answers to this name and to no other, so it is
+    /// the one origin a page, a cookie and a socket handshake can be on.
+    pub fn origin(&self, host: &str) -> String {
+        format!("http://{host}:{}", self.addr.port())
     }
 
     /// Start serving `router`, on a task.
@@ -149,7 +163,8 @@ impl RunningServer {
         self.addr
     }
 
-    /// Where to point the WebView.
+    /// The loopback address it is serving on, as a URL. See
+    /// [`EmbeddedServer::base_url`].
     pub fn base_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.addr.port())
     }

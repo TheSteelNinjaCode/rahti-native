@@ -463,7 +463,7 @@ fn the_loopback_gate_is_wired_when_the_configuration_asks_for_it() {
     assert!(lib.contains("const LOOPBACK_TOKEN: bool = true;"), "{lib}");
     // One call, so the shell names no axum type and cannot get the layer
     // order backwards.
-    assert!(lib.contains("rahti_native::secure(application.router, LOOPBACK_TOKEN)"));
+    assert!(lib.contains("rahti_native::secure_at(application.router, LOOPBACK_TOKEN, &origin)"));
 
     // Turned off, and the layer is not in the router at all rather than
     // present and deciding it does not apply — `secure` reads the constant.
@@ -703,7 +703,7 @@ fn the_start_page_can_ask_whether_the_hosted_application_answers() {
     let conf = shell_file(HOSTED, "native/tauri.conf.json");
     assert!(
         conf.contains(
-            "connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:* https://app.example.com;"
+            "connect-src 'self' ws://*.localhost:* http://127.0.0.1:* https://app.example.com;"
         ),
         "{conf}"
     );
@@ -758,7 +758,7 @@ fn a_package_opens_on_the_home_page_until_its_tree_exists() {
 
     let lib = fixture.read("native/src/lib.rs");
     assert_eq!(lib.matches("const START_PATH: &str = \"/\";").count(), 2);
-    assert!(lib.contains("LaunchToken::launch_url_at(base_url, START_PATH)"));
+    assert!(lib.contains("LaunchToken::launch_url_at(origin, START_PATH)"));
 }
 
 #[test]
@@ -1014,4 +1014,37 @@ fn a_page_cannot_open_a_second_window() {
         manifest.contains("tauri = { version = \"2.11\", features = [] }"),
         "{manifest}"
     );
+}
+
+#[test]
+fn the_pages_are_served_from_the_installations_own_host() {
+    // A cookie belongs to a host, not to a port. Served from `127.0.0.1`, a
+    // page's cookies go with any request to any loopback port, and on Windows
+    // a refused navigation has sent its request before it is refused.
+    let lib = shell_file(None, "native/src/lib.rs");
+    assert!(
+        lib.contains("let host = rahti_native::installation_host(&paths).map_err(describe)?;"),
+        "{lib}"
+    );
+    assert!(lib.contains("let origin = server.origin(&host);"), "{lib}");
+    // The server answers to that name and to no other, and the window, the
+    // launch URL and the bridge's grant are all that one origin.
+    assert!(
+        lib.contains("rahti_native::secure_at(application.router, LOOPBACK_TOKEN, &origin)"),
+        "{lib}"
+    );
+    assert!(lib.contains("open_window(app.handle(), &origin)?"), "{lib}");
+    assert!(
+        lib.contains("LaunchToken::launch_url_at(origin, START_PATH)"),
+        "{lib}"
+    );
+
+    // Nothing opens the socket's own address.
+    assert!(!lib.contains(".base_url()"), "{lib}");
+    assert!(!lib.contains("rahti_native::secure("), "{lib}");
+
+    // The name is made before the socket is bound and the router built.
+    let named = lib.find("installation_host(&paths)").unwrap();
+    let bound = lib.find("EmbeddedServer::bind()").unwrap();
+    assert!(named < bound, "{lib}");
 }

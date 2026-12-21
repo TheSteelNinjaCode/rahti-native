@@ -429,9 +429,9 @@ impl Default for SecurityConfig {
 /// what a web deployment of the application sends.
 ///
 /// The rest: `connect-src` covers `pp.rpc`, the streaming responses and the
-/// WebSocket — `ws://127.0.0.1:*` because the socket is on the loopback
-/// origin, which is not TLS, and the port is the operating system's to pick
-/// at launch. `img-src data:` is what an inline SVG data URI needs;
+/// WebSocket — `ws://*.localhost:*` because the socket is on the
+/// installation's own host under `localhost`, which is not TLS, and the port
+/// is the operating system's to pick at launch. `img-src data:` is what an inline SVG data URI needs;
 /// `style-src 'unsafe-inline'` is what a `style` attribute needs, which
 /// PulsePoint writes when a binding targets one. `form-action 'self'` keeps a
 /// form from posting to another origin: `default-src` does not cover it, and
@@ -443,7 +443,7 @@ pub fn default_csp() -> String {
      style-src 'self' 'unsafe-inline'; \
      img-src 'self' data: blob:; \
      font-src 'self' data:; \
-     connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:*; \
+     connect-src 'self' ws://*.localhost:* http://127.0.0.1:*; \
      form-action 'self'; \
      frame-ancestors 'none'; \
      object-src 'none'; \

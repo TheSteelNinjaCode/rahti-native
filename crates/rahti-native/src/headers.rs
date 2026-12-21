@@ -4,8 +4,8 @@
 //!
 //! Tauri's `app.security.csp` applies to the documents Tauri itself serves
 //! through its asset protocol. A packaged Rahti application does not use it:
-//! every document comes from the embedded HTTP server, on a `http://127.0.0.1`
-//! origin, and the only Content-Security-Policy a browser will apply to those
+//! every document comes from the embedded HTTP server, over `http`, and the
+//! only Content-Security-Policy a browser will apply to those
 //! is one that arrives in *their* response headers.
 //!
 //! So it is set here, by the server that serves them. The value in
@@ -73,11 +73,14 @@ pub async fn security_headers(request: Request, next: Next) -> Response {
         .entry(header::X_CONTENT_TYPE_OPTIONS)
         .or_insert(HeaderValue::from_static("nosniff"));
 
-    // The loopback URL carries the port, and for one request it carries the
-    // launch token. Neither belongs in a `Referer` sent anywhere else.
-    headers
-        .entry(header::REFERRER_POLICY)
-        .or_insert(HeaderValue::from_static("no-referrer"));
+    // A page's address is this installation's host name and port, and for
+    // one request the launch token. None of it belongs in a `Referer` sent
+    // anywhere else: the name is what keeps the cookies from another port.
+    // Replaced, not left alone, because no value is narrower than this one.
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
 
     response
 }
@@ -104,4 +107,19 @@ pub fn secure(router: axum::Router, loopback_token: bool) -> axum::Router {
         return router.layer(axum::middleware::from_fn(crate::gate::gate));
     }
     router
+}
+
+/// [`secure`], for a router that answers to one origin and to no other.
+///
+/// `origin` is [`crate::EmbeddedServer::origin`]: this installation's host on
+/// the port that bound. The host check is added last and so runs first, ahead
+/// of the gate: a request that names `127.0.0.1`, `localhost` or anything
+/// else is refused before the gate could set a cookie for that host. Every
+/// cookie the application sets is therefore this host's, and a request to
+/// another loopback port carries none of them. See [`crate::installation_host`].
+pub fn secure_at(router: axum::Router, loopback_token: bool, origin: &str) -> axum::Router {
+    let authority = crate::host::authority(origin);
+    secure(router, loopback_token).layer(axum::middleware::from_fn(move |request, next| {
+        crate::host::only_host(authority.clone(), request, next)
+    }))
 }

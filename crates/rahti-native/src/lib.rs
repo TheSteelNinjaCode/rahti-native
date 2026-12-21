@@ -69,6 +69,7 @@ mod development;
 mod error;
 mod gate;
 mod headers;
+mod host;
 mod paths;
 mod platform;
 mod secret;
@@ -94,7 +95,8 @@ pub use config::{
 pub use development::{apply_development_env, loopback_database_port};
 pub use error::NativeError;
 pub use gate::{LAUNCH_PARAM, LaunchToken, gate, launch_token};
-pub use headers::{csp, install_csp, secure, security_headers};
+pub use headers::{csp, install_csp, secure, secure_at, security_headers};
+pub use host::{HOST_FILE, installation_host, is_installation_host};
 pub use paths::{ASSET_STAMP, AppPaths, EmbeddedAsset, stage_embedded_assets, stage_public_assets};
 pub use platform::Platform;
 pub use secret::{SECRET_FILE, install_session_secret, session_secret};

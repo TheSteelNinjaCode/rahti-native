@@ -1247,14 +1247,15 @@ pub(crate) fn allow_loopback_cleartext(generated: &Path) -> Result<(), NativeErr
 <!-- Written by `cargo rahti native`. Do not edit: it is rewritten on every
      Android build.
 
-     A Rahti application serves itself on http://127.0.0.1, so the WebView has
-     to be allowed to reach it. Everything else stays as Android's default:
-     cleartext refused. -->
+     A Rahti application serves itself over http on the loopback address,
+     from a host name of its own under `localhost`, so the WebView has to be
+     allowed to reach it. `127.0.0.1` is the development server. Everything
+     else stays as Android's default: cleartext refused. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="true">localhost</domain>
     </domain-config>
 </network-security-config>
 "#;

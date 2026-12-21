@@ -25,6 +25,15 @@ fn app() -> Router {
                 )
             }),
         )
+        .route(
+            "/wide",
+            get(|| async {
+                (
+                    [(header::REFERRER_POLICY, "strict-origin-when-cross-origin")],
+                    "a page under the framework's own referrer policy",
+                )
+            }),
+        )
         .layer(axum::middleware::from_fn(security_headers))
 }
 
@@ -60,8 +69,20 @@ async fn a_page_that_set_its_own_policy_keeps_it() {
 async fn sniffing_and_referrers_are_turned_off() {
     let headers = headers_of("/").await;
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
-    // The loopback URL carries the port, and for one request the launch token.
+    // A page's address is the installation's host name and port, and for one
+    // request the launch token.
     assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+}
+
+#[tokio::test]
+async fn a_wider_referrer_policy_is_replaced() {
+    // The framework sends `strict-origin-when-cross-origin`, which gives a
+    // page's origin to every other site it requests anything from. In a
+    // package that origin is the name that keeps its cookies from another
+    // port, and no value is narrower than `no-referrer`.
+    let headers = headers_of("/wide").await;
+    let sent: Vec<_> = headers.get_all(header::REFERRER_POLICY).iter().collect();
+    assert_eq!(sent, ["no-referrer"]);
 }
 
 #[test]

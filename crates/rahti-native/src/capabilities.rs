@@ -284,9 +284,10 @@ pub fn is_external_url(url: &str) -> bool {
 ///
 /// `file` is the shell's `capabilities/default.json`: the permissions a page
 /// may use, which is the application's to edit. `origin` is where this
-/// launch's pages are served — `http://127.0.0.1:<port>`, with the port the
-/// operating system assigned a moment ago — and the result is what the shell
-/// hands to Tauri once that port is known.
+/// launch's pages are served — the installation's own host
+/// ([`crate::installation_host`]) with the port the operating system assigned
+/// a moment ago, or `http://127.0.0.1:<port>` for a development server — and
+/// the result is what the shell hands to Tauri once that port is known.
 ///
 /// A file cannot say it. The port is new on every launch, so a file can only
 /// say "every loopback port", and every loopback port is every program on the
@@ -300,8 +301,8 @@ pub fn page_capability(file: &str, origin: &str) -> Result<String, crate::Native
 
     if !is_loopback_origin(origin) {
         return Err(fail(format!(
-            "`{origin}` is not one loopback origin (`http://127.0.0.1:<port>`), so the native \
-             bridge is not granted to it."
+            "`{origin}` is not one loopback origin (this installation's host or \
+             `http://127.0.0.1`, with a port), so the native bridge is not granted to it."
         )));
     }
 
@@ -323,12 +324,18 @@ pub fn page_capability(file: &str, origin: &str) -> Result<String, crate::Native
     Ok(capability.to_string())
 }
 
-/// `http://127.0.0.1:<port>` and nothing after it.
+/// `http://<host>:<port>` and nothing after it, where the host is
+/// `127.0.0.1` or one [`crate::installation_host`] writes.
+///
+/// No other name under `localhost` and not `localhost` itself: each is a
+/// different host, with a different program's pages on it.
 fn is_loopback_origin(origin: &str) -> bool {
     origin
-        .strip_prefix("http://127.0.0.1:")
-        .is_some_and(|port| {
-            port.bytes().all(|b| b.is_ascii_digit())
+        .strip_prefix("http://")
+        .and_then(|authority| authority.rsplit_once(':'))
+        .is_some_and(|(host, port)| {
+            (host == "127.0.0.1" || crate::host::is_installation_host(host))
+                && port.bytes().all(|b| b.is_ascii_digit())
                 && port.parse::<u16>().is_ok_and(|port| port != 0)
         })
 }

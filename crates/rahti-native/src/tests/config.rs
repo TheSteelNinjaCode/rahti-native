@@ -182,7 +182,7 @@ fn the_default_policy_keeps_forms_and_sockets_on_this_machine() {
     // `default-src` does not cover a form's target.
     assert!(csp.contains("form-action 'self'"), "{csp}");
     // A socket to the loopback origin, and to no other host.
-    assert!(csp.contains("ws://127.0.0.1:*"), "{csp}");
+    assert!(csp.contains("ws://*.localhost:*"), "{csp}");
     assert!(
         !csp.split_whitespace().any(|source| source == "ws:"),
         "{csp}"

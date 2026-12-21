@@ -418,8 +418,8 @@ pub(crate) fn shell_csp(config: &NativeConfig) -> String {
 /// dialog plugin's, and an identifier with **no** prefix is the application's
 /// own. Commands defined with `#[tauri::command]` need one of those before a
 /// page may call them — which for a Rahti application is not optional, because
-/// its pages are served from `http://127.0.0.1` and Tauri treats that as a
-/// remote origin rather than as its own asset protocol.
+/// its pages are served over `http` from a loopback socket and Tauri treats
+/// that as a remote origin rather than as its own asset protocol.
 ///
 /// Without this file every `invoke` is refused with
 /// `<command> not allowed. Plugin not found`, which names neither the cause
@@ -466,9 +466,9 @@ fn permissions() -> String {
 ///
 /// No `remote` is not an oversight.
 ///
-/// The application's pages are on `http://127.0.0.1:<port>`, which Tauri
-/// treats as a remote origin, and the port is the operating system's to pick
-/// at launch. A file could only say every loopback port, which is every
+/// The application's pages are on this installation's own host and a port,
+/// which Tauri treats as a remote origin, and the port is the operating
+/// system's to pick at launch. A file could only say every loopback port, which is every
 /// program on the machine that listens on one. So the file is the list, and
 /// the shell grants it to the one origin its server is on once that is known:
 /// `grant_bridge` in `src/lib.rs`, through `rahti_native::page_capability`.
@@ -519,7 +519,8 @@ fn lib_rs(project: &Project, config: &NativeConfig) -> String {
 //! 2. stage the packaged assets into internal storage;
 //! 3. put the paths, the session key and the release flags in the environment
 //!    — before anything reads them;
-//! 4. **bind** the loopback socket, so the port is real;
+//! 4. **bind** the loopback socket, so the port is real, and with this
+//!    installation's host name the origin is;
 //! 5. build the application's router;
 //! 6. **serve** it;
 //! 7. only then create the window.
@@ -672,10 +673,9 @@ pub fn run() {{
                 return open_hosted(app.handle(), remote);
             }}
             match start(app.handle()) {{
-                Ok(server) => {{
-                    let url = server.base_url();
+                Ok((server, origin)) => {{
                     app.manage(Server(std::sync::Mutex::new(Some(server))));
-                    open_window(app.handle(), &url)?;
+                    open_window(app.handle(), &origin)?;
                     Ok(())
                 }}
                 // A window with nothing in it explains nothing. Startup
@@ -693,8 +693,8 @@ pub fn run() {{
         }});
 }}
 
-/// Steps 1 to 6.
-fn start(app: &tauri::AppHandle) -> Result<RunningServer, String> {{
+/// Steps 1 to 6. Returns the server and the origin its pages are on.
+fn start(app: &tauri::AppHandle) -> Result<(RunningServer, String), String> {{
     // Tauri knows where the operating system put this installation's
     // directories — on Android only the Java side does, which is why they are
     // asked for rather than derived.
@@ -747,32 +747,41 @@ fn start(app: &tauri::AppHandle) -> Result<RunningServer, String> {{
     // changed per launch would sign every user out at every restart.
     rahti_native::install_session_secret(&paths, AUTH_COOKIE_NAME).map_err(describe)?;
 
+    // The name the pages are served from: `app-<random>.localhost`, this
+    // installation's alone and kept beside the session key. A cookie belongs
+    // to a host and not to a port, so a page on `127.0.0.1` would send its
+    // session to whatever else on the machine listens on a loopback port.
+    // The WebView resolves the name to the loopback address by itself.
+    let host = rahti_native::installation_host(&paths).map_err(describe)?;
+
     tauri::async_runtime::block_on(async {{
         // Bound before anything is told to go there.
         let server = EmbeddedServer::bind().await.map_err(describe)?;
+        let origin = server.origin(&host);
 
         let application = {app_lib}::initialize_application()
             .await
             .map_err(|e| format!("the application could not start ({{}}): {{e}}", e.step))?;
 
-        // The gate and the security headers, in that order — see
-        // `rahti_native::secure`. One call, so the shell names no axum type
-        // and cannot get the layer order backwards.
-        let router = rahti_native::secure(application.router, LOOPBACK_TOKEN);
+        // The host check, the gate and the security headers, in that order —
+        // see `rahti_native::secure_at`. One call, so the shell names no axum
+        // type and cannot get the layer order backwards. A request that names
+        // any other host, `127.0.0.1` included, is refused.
+        let router = rahti_native::secure_at(application.router, LOOPBACK_TOKEN, &origin);
 
         let running = server.serve(router);
         running.wait_until_ready().await.map_err(describe)?;
-        Ok(running)
+        Ok((running, origin))
     }})
 }}
 
 /// Step 7.
-fn open_window(app: &tauri::AppHandle, base_url: &str) -> Result<(), Box<dyn std::error::Error>> {{
+fn open_window(app: &tauri::AppHandle, origin: &str) -> Result<(), Box<dyn std::error::Error>> {{
     // The launch URL carries this launch's token once. The gate turns it into
     // a cookie and redirects to the clean URL, so it is not left in the
     // address bar or in a `Referer`, and the window lands on `START_PATH`.
-    let url = LaunchToken::launch_url_at(base_url, START_PATH);
-    open_window_at(app, url.parse().expect("a loopback URL"))
+    let url = LaunchToken::launch_url_at(origin, START_PATH);
+    open_window_at(app, url.parse()?)
 }}
 
 /// The development build of `cargo rahti native dev`: the window opens the
@@ -835,8 +844,9 @@ const PAGE_CAPABILITY: &str = include_str!("../capabilities/default.json");
 /// Give the native bridge to the one origin this launch's pages are on.
 ///
 /// Here and not in the capability file, because the port is assigned at
-/// launch. A file could only name every loopback port, and another program
-/// listening on one would then serve pages that hold the whole bridge.
+/// launch and the host is this installation's. A file could only name every
+/// loopback port, and another program listening on one would then serve
+/// pages that hold the whole bridge.
 fn grant_bridge(app: &tauri::AppHandle, origin: &tauri::Url) -> Result<(), Box<dyn std::error::Error>> {{
     let origin = origin.origin().ascii_serialization();
     let capability = rahti_native::page_capability(PAGE_CAPABILITY, &origin)?;

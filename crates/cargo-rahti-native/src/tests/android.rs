@@ -55,6 +55,9 @@ fn the_loopback_server_is_reachable_from_the_webview() {
     )
     .expect("the network security config");
     assert!(config.contains("<domain includeSubdomains=\"false\">127.0.0.1</domain>"));
+    // The package's pages are on `app-<random>.localhost`, which a WebView
+    // resolves to the loopback address itself: a name under `localhost`.
+    assert!(config.contains("<domain includeSubdomains=\"true\">localhost</domain>"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

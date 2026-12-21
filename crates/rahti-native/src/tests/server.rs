@@ -59,10 +59,21 @@ async fn the_base_url_names_the_port_that_actually_bound() {
         server.base_url(),
         format!("http://127.0.0.1:{}", server.addr().port())
     );
-    // Not `localhost`: the name resolves to both stacks, and the origin a
-    // CSRF cookie and a socket handshake are checked against must not be
-    // decided by a resolver.
+    // The socket's address, never the bare name `localhost`, which a system
+    // resolver decides.
     assert!(!server.base_url().contains("localhost"));
+}
+
+#[tokio::test]
+async fn the_origin_is_the_installations_host_on_the_port_that_bound() {
+    let server = EmbeddedServer::bind().await.expect("a listener");
+    let host = "app-0123456789abcdef0123456789abcdef.localhost";
+    assert_eq!(
+        server.origin(host),
+        format!("http://{host}:{}", server.addr().port())
+    );
+    // And it is one the bridge can be granted to.
+    assert!(crate::page_capability("{}", &server.origin(host)).is_ok());
 }
 
 #[tokio::test]

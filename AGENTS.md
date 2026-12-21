@@ -66,7 +66,14 @@ Tests live in `src/tests/`, one file per module.
    runs that command. No SDK download, no global toolchain change.
 4. The embedded server binds `127.0.0.1` on an OS-assigned port and there is no
    API to bind anything else. A packaged application on `0.0.0.0` is a
-   signed-in session offered to the user's network. The window stays on that
+   signed-in session offered to the user's network. Its pages are served from
+   the installation's own host, `app-<random>.localhost`
+   (`rahti_native::installation_host`, generated at first launch, kept beside
+   the session key and stable across launches so cookies are), never from
+   `127.0.0.1`: a cookie belongs to a host, not a port, and `127.0.0.1` is
+   every program's. `rahti_native::secure_at` refuses a request that names any
+   other host, and `Referrer-Policy: no-referrer` keeps the name out of
+   requests to other sites. The window stays on that
    one origin (scheme, host and port, compared as a parsed URL and never as
    text) and the bridge is granted to it alone: `capabilities/default.json`
    names no origin, and the shell grants its list through
@@ -74,9 +81,10 @@ Tests live in `src/tests/`, one file per module.
    port is another program. A page's request for a second window is denied
    before any request is made. A refused navigation is different on Windows:
    it keeps the page out of the window and away from the bridge, but WebView2
-   has sent the request, cookies included, before the hook answers (measured
-   against a release package), and a cookie is not scoped to a port. Do not
-   describe the navigation hook as keeping a request off the wire.
+   has sent the request before the hook answers (measured against a release
+   package), with whatever cookies belong to the host it names. That is why
+   the pages have a host of their own; the hook does not keep a request off
+   the wire, so never describe it that way.
 5. Nothing writes into the installation directory. Data, config, cache, the
    database, uploads, logs and the session key resolve through `AppPaths`.
 6. The session key is generated on the device at first launch and never
