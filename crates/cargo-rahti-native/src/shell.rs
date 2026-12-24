@@ -1715,38 +1715,39 @@ package opens on a route tree of its own. `start` in `rahti.native.json` says
 where:
 
 ```json
-"start": {{ "windows": "/desktop", "android": "/android" }}
+"start": {{ "windows": "/_native/desktop", "android": "/_native/android" }}
 ```
 
 | Tree | URL | For | Build it as |
 | --- | --- | --- | --- |
-| `src/app/` (everything else) | `/…` | Browsers | The website, responsive if it should work on a phone's browser. |
-| `src/app/android/` | `/android/…` | The Android package | An Android application, not a web page: one job per screen, bottom navigation, sheets rather than dialogs, large touch targets, press feedback, the system Back button. |
-| `src/app/desktop/` | `/desktop/…` | The Windows package | A Windows application, not a web page: dense tables, several panes, a sidebar or menu bar, context menus of its own, keyboard shortcuts. |
+| `src/app/` | `/…` | Browsers | The website, responsive if it should work on a phone's browser. `/android` and `/desktop` stay free for website pages. |
+| `src/native/android/` | `/_native/android/…` | The Android package | An Android application, not a web page: one job per screen, bottom navigation, sheets rather than dialogs, large touch targets, press feedback, the system Back button. |
+| `src/native/desktop/` | `/_native/desktop/…` | The Windows package | A Windows application, not a web page: dense tables, several panes, a sidebar or menu bar, context menus of its own, keyboard shortcuts. |
 
 Rules for whoever adds a screen, person or agent:
 
 - **A screen for one platform goes in that platform's tree and nowhere else.**
-  "Add orders to the Android app" is `src/app/android/orders/page.rs`.
+  "Add orders to the Android app" is `src/native/android/orders/page.rs`.
 - **Logic is written once.** RPCs, queries and validation live in a private
   `_lib` folder or a module both trees import. A tree holds pages and layouts,
   not rules.
 - **Each tree has its own root layout**, declared with
   `pub const ROOT_LAYOUT: bool = true;` in its `layout.rs`, so the website's
   header and footer are not wrapped around a phone screen.
-- **Links stay inside the tree.** A page under `/android` links to `/android/…`.
-- **A tree is not a permission.** `/android` answers a browser too. What a user
-  may see is decided by the session, as everywhere else.
+- **Links stay inside the tree.** A page under `/_native/android` links to
+  `/_native/android/…`.
+- **A tree is not a permission.** `/_native/android` answers a browser too.
+  What a user may see is decided by the session, as everywhere else.
 
-`init` sets `start.<target>` by itself when `src/app/android/page.rs` or
-`src/app/desktop/page.rs` exists and the entry is not set, and `doctor` warns
+`init` sets `start.<target>` by itself when `src/native/android/page.rs` or
+`src/native/desktop/page.rs` exists and the entry is not set, and `doctor` warns
 when a package would open on a page that is not there. A target with no entry
 opens on `/`. With `android.remote`, the Android package opens the hosted
 address at `start.android`.
 
 ## Make it feel native
 
-Every page under `src/app/android/` and `src/app/desktop/` looks, feels and
+Every page under `src/native/android/` and `src/native/desktop/` looks, feels and
 behaves like the platform it runs on, and nothing on it gives itself away as a
 web page. Three layers carry that:
 

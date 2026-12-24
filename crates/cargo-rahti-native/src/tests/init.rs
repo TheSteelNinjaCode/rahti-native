@@ -836,10 +836,11 @@ fn a_hosted_application_is_opened_on_the_android_tree() {
 fn the_generated_readme_says_where_each_platforms_screens_go() {
     let readme = shell_file(None, "native/README.md");
     for expected in [
-        "src/app/android/",
-        "src/app/desktop/",
+        "src/native/android/",
+        "src/native/desktop/",
+        "| `src/native/android/` | `/_native/android/…` |",
         "pub const ROOT_LAYOUT: bool = true;",
-        "\"start\": { \"windows\": \"/desktop\", \"android\": \"/android\" }",
+        "\"start\": { \"windows\": \"/_native/desktop\", \"android\": \"/_native/android\" }",
     ] {
         assert!(readme.contains(expected), "{expected}");
     }

@@ -192,12 +192,13 @@ impl Default for AndroidConfig {
     }
 }
 
-/// The page each package opens on: `{ "windows": "/desktop", "android": "/android" }`.
+/// The page each package opens on:
+/// `{ "windows": "/_native/desktop", "android": "/_native/android" }`.
 ///
 /// A phone and a desktop are different products of one application. The
 /// Android package is the few things somebody does standing up, the desktop
 /// one is the detailed version with room for it, and the website is the
-/// website. Each gets a route tree of its own under `src/app/` — its own root
+/// website. Each gets a route tree of its own under `src/native/` — its own root
 /// layout, its own navigation — and this is what points each package at its
 /// tree. What they share is everything that is not a page: the RPCs, the
 /// database, the session.
@@ -987,7 +988,7 @@ fn check_remote(remote: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A plain absolute path: `/android`, `/desktop/orders`.
+/// A plain absolute path: `/_native/android`, `/_native/desktop/orders`.
 ///
 /// The value is written into a URL the shell opens and into the bundled start
 /// page, so it is held to the characters a route folder can be named with. No
@@ -996,7 +997,7 @@ fn check_start(target: &str, path: &str) -> Result<(), String> {
     let refuse = |why: &str| {
         Err(format!(
             "`start.{target}` is `{path}`, and {why}.
-               It is the page the {target} package opens on, as a path in this application:              `/{}`.",
+               It is the page the {target} package opens on, as a path in this application:              `/_native/{}`.",
             if target == "windows" { "desktop" } else { target }
         ))
     };

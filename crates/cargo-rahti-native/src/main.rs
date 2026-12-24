@@ -216,9 +216,10 @@ INIT:
     have edited is left alone and reported.
 
     Each package opens on its own route tree once the application has one:
-    src/app/android/ at /android, src/app/desktop/ at /desktop, the website
-    everywhere else. `init` records a tree that has a page as `start.<target>`
-    in rahti.native.json, unless that entry is already set.
+    src/native/android/ at /_native/android, src/native/desktop/ at
+    /_native/desktop, the website everywhere else. `init` records a tree that
+    has a page as `start.<target>` in rahti.native.json, unless that entry is
+    already set.
 
     --identifier <id>  Reverse-DNS, for example com.example.myapp. Required
                        the first time. It is the Android package name, so
