@@ -73,6 +73,15 @@ pub async fn security_headers(request: Request, next: Next) -> Response {
         .entry(header::X_CONTENT_TYPE_OPTIONS)
         .or_insert(HeaderValue::from_static("nosniff"));
 
+    // An origin outlives the package that served it: the port is kept from
+    // launch to launch, and so is the WebView's cache. A file sent with no
+    // word on caching is one an updated package would find the old copy of,
+    // for as long as the WebView guesses it is fresh. Asking costs nothing on
+    // the same machine, and a versioned asset already says it never changes.
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-cache"));
+
     // A page's address is this installation's host name and port, and for
     // one request the launch token. None of it belongs in a `Referer` sent
     // anywhere else: the name is what keeps the cookies from another port.

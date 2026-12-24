@@ -285,11 +285,11 @@ pub fn is_external_url(url: &str) -> bool {
 /// `file` is the shell's `capabilities/default.json`: the permissions a page
 /// may use, which is the application's to edit. `origin` is where this
 /// launch's pages are served — the installation's own host
-/// ([`crate::installation_host`]) with the port the operating system assigned
-/// a moment ago, or `http://127.0.0.1:<port>` for a development server — and
+/// ([`crate::installation_host`]) with the port that bound a moment ago,
+/// or `http://127.0.0.1:<port>` for a development server — and
 /// the result is what the shell hands to Tauri once that port is known.
 ///
-/// A file cannot say it. The port is new on every launch, so a file can only
+/// A file cannot say it. The port is known once it is bound, so a file can only
 /// say "every loopback port", and every loopback port is every program on the
 /// machine that listens on one: a page any of them serves would hold the
 /// whole bridge. So the file names no remote origin at all, and this one does.

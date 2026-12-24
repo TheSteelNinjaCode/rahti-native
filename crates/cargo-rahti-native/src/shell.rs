@@ -184,7 +184,7 @@ fn native_dependency(config: &NativeConfig) -> String {
 /// The two ship in lockstep for the reason the rest of the framework does: the
 /// shell this writes calls functions in that crate, and a mismatch would be a
 /// compile error naming generated code.
-const NATIVE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const NATIVE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The names are written into the script rather than read from
 /// `rahti.native.json` at build time, so that re-running `init` is how the
@@ -467,8 +467,8 @@ fn permissions() -> String {
 /// No `remote` is not an oversight.
 ///
 /// The application's pages are on this installation's own host and a port,
-/// which Tauri treats as a remote origin, and the port is the operating
-/// system's to pick at launch. A file could only say every loopback port, which is every
+/// which Tauri treats as a remote origin, and the port is known
+/// once it is bound. A file could only say every loopback port, which is every
 /// program on the machine that listens on one. So the file is the list, and
 /// the shell grants it to the one origin its server is on once that is known:
 /// `grant_bridge` in `src/lib.rs`, through `rahti_native::page_capability`.
@@ -755,8 +755,10 @@ fn start(app: &tauri::AppHandle) -> Result<(RunningServer, String), String> {{
     let host = rahti_native::installation_host(&paths).map_err(describe)?;
 
     tauri::async_runtime::block_on(async {{
-        // Bound before anything is told to go there.
-        let server = EmbeddedServer::bind().await.map_err(describe)?;
+        // Bound before anything is told to go there, on the port of the last
+        // launch when it is free: the port is part of the origin, and what a
+        // page keeps in `localStorage` or IndexedDB belongs to its origin.
+        let server = EmbeddedServer::bind(&paths).await.map_err(describe)?;
         let origin = server.origin(&host);
 
         let application = {app_lib}::initialize_application()
@@ -1581,9 +1583,9 @@ rest, and none of it is rebuilt per application:
 | A machine with no device or emulator | Nothing is installed for you: `cargo rahti native devices` says how to get one, and a browser at phone size with `?rahti-native=android` shows the same pages |
 | Knowing the package works on a device | `cargo rahti native build --target android --debug --device emulator` |
 
-The origin is new on every launch, so `localStorage` starts empty each time:
-keep what should survive a restart in a cookie or on the server. The Back
-button walks the page's history: the rahti-ui `Dialog`, `AlertDialog`, `Sheet`
+The application keeps its port, so `localStorage` and IndexedDB are there at the
+next launch. When another program holds the port they are not, so keep what must
+not be lost on the server, which is on the device. The Back button walks the page's history: the rahti-ui `Dialog`, `AlertDialog`, `Sheet`
 and `Drawer` close on it, and an overlay of your own owns a history entry
 while it is open.
 

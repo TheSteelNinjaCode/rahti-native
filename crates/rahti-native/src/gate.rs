@@ -9,8 +9,8 @@
 //! application listening on a loopback port is a signed-in session, an upload
 //! endpoint and a database, exposed to all of them.
 //!
-//! The port is assigned by the operating system, which helps and does not
-//! solve it: 65535 ports is a few seconds of scanning, and Rahti's own pages
+//! The port is no secret: 65535 of them is a few seconds of scanning, an
+//! installation keeps its own from one launch to the next, and Rahti's pages
 //! identify themselves.
 //!
 //! ## The answer, and why it is this one

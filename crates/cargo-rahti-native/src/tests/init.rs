@@ -1045,6 +1045,6 @@ fn the_pages_are_served_from_the_installations_own_host() {
 
     // The name is made before the socket is bound and the router built.
     let named = lib.find("installation_host(&paths)").unwrap();
-    let bound = lib.find("EmbeddedServer::bind()").unwrap();
+    let bound = lib.find("EmbeddedServer::bind(&paths)").unwrap();
     assert!(named < bound, "{lib}");
 }

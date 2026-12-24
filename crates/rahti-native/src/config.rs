@@ -358,7 +358,7 @@ impl DevelopmentConfig {
 }
 
 /// What `development.env` cannot name, and why.
-const RESERVED_ENV: [(&str, &str); 5] = [
+const RESERVED_ENV: [(&str, &str); 6] = [
     (
         "AUTH_SECRET",
         "the session key is generated on the device, and a shared one would let every \
@@ -373,6 +373,10 @@ const RESERVED_ENV: [(&str, &str); 5] = [
     (
         "RAHTI_SPILL_DIR",
         "the shell sets it to the cache directory",
+    ),
+    (
+        "RAHTI_NATIVE_DATA_DIR",
+        "the shell sets it to the application's data directory",
     ),
 ];
 

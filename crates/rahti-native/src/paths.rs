@@ -47,7 +47,8 @@ use crate::platform::Platform;
 const PUBLIC_DIR_ENV: &str = "RAHTI_PUBLIC_DIR";
 const SPILL_DIR_ENV: &str = "RAHTI_SPILL_DIR";
 
-/// Overrides [`AppPaths::data`]. Set by an Android host, and by tests.
+/// Overrides [`AppPaths::data`], and is where the application reads that
+/// directory: [`AppPaths::apply_environment`] states it.
 pub const DATA_DIR_ENV: &str = "RAHTI_NATIVE_DATA_DIR";
 /// Overrides [`AppPaths::config`].
 pub const CONFIG_DIR_ENV: &str = "RAHTI_NATIVE_CONFIG_DIR";
@@ -251,6 +252,10 @@ impl AppPaths {
     /// Called *before* `initialize_application`, because the generated router
     /// reads `RAHTI_PUBLIC_DIR` while it is being built and an upload reads
     /// `RAHTI_SPILL_DIR` on the first request that spills.
+    /// `RAHTI_NATIVE_DATA_DIR` is for the application's own code: the working
+    /// directory of a package is nowhere it may write, so the files it keeps
+    /// go there. No other startup sets it, so it also says that this one is a
+    /// package.
     ///
     /// `public` is passed rather than taken from [`Self::public`] because it
     /// is the one path that is not always the packaged one: a `cargo rahti
@@ -265,13 +270,22 @@ impl AppPaths {
     /// for their own checkout would otherwise have a shipped application
     /// serving assets out of their source tree.
     pub fn apply_environment(&self, public: &Path) {
-        // SAFETY: called by the native host before any task is spawned and
-        // before the router is built — the same single-threaded moment `main`
-        // sets anything else.
-        unsafe {
-            std::env::set_var(PUBLIC_DIR_ENV, public);
-            std::env::set_var(SPILL_DIR_ENV, self.spill());
+        for (name, path) in self.environment(public) {
+            // SAFETY: called by the native host before any task is spawned and
+            // before the router is built — the same single-threaded moment
+            // `main` sets anything else.
+            unsafe {
+                std::env::set_var(name, path);
+            }
         }
+    }
+
+    pub(crate) fn environment(&self, public: &Path) -> [(&'static str, PathBuf); 3] {
+        [
+            (PUBLIC_DIR_ENV, public.to_path_buf()),
+            (SPILL_DIR_ENV, self.spill()),
+            (DATA_DIR_ENV, self.data.clone()),
+        ]
     }
 
     /// Point `DATABASE_URL` at the local SQLite file.

@@ -23,6 +23,7 @@
 
 mod android_bridge;
 mod args;
+mod cookies;
 mod dev;
 mod devices;
 mod doctor;
@@ -54,7 +55,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
     // Before anything is spawned: see `progress::run_logged`.
-    progress::keep_std_handles_to_ourselves();
+    progress::keep_inherited_handles();
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let argv = args::strip_dispatch(&raw);
 

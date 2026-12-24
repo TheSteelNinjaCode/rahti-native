@@ -34,6 +34,10 @@ fn app() -> Router {
                 )
             }),
         )
+        .route(
+            "/versioned",
+            get(|| async { ([(header::CACHE_CONTROL, "immutable")], "a versioned asset") }),
+        )
         .layer(axum::middleware::from_fn(security_headers))
 }
 
@@ -107,4 +111,15 @@ fn the_default_policy_covers_what_a_rahti_page_actually_loads() {
     assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
     assert!(csp.contains("base-uri 'self'"), "{csp}");
     assert!(csp.contains("object-src 'none'"), "{csp}");
+}
+
+#[tokio::test]
+async fn an_updated_package_is_not_shown_the_old_ones_files() {
+    // The origin and the WebView's cache outlive an update, so a file that
+    // says nothing about caching is asked for again.
+    assert_eq!(headers_of("/").await[header::CACHE_CONTROL], "no-cache");
+    assert_eq!(
+        headers_of("/versioned").await[header::CACHE_CONTROL],
+        "immutable"
+    );
 }

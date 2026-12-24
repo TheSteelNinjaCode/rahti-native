@@ -539,6 +539,7 @@ fn a_variable_the_shell_sets_cannot_be_listed() {
         "RAHTI_DEV",
         "RAHTI_PUBLIC_DIR",
         "RAHTI_SPILL_DIR",
+        "RAHTI_NATIVE_DATA_DIR",
         "AUTH_COOKIE_NAME",
     ] {
         let mut config = remote();

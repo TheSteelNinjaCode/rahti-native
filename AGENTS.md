@@ -37,7 +37,7 @@ disagrees with `native-packaging.md` or the code, it is the one to correct.
 | `args.rs` | Every command and flag. Hand-parsed; `main.rs` holds the `--help` text, which must list the same flags. |
 | `init.rs`, `shell.rs` | `init`, and every generated file: `native/` templates, including its README and `.gitignore`. |
 | `doctor.rs` | Prerequisite checks, `--json`, and where the SDK, NDK, JDK, `adb` and `cargo tauri` are found. |
-| `run.rs` | `build`: the Android patches (with `launch_screen.rs`, `downloads.rs`), signing, the build's environment, and copying packages to `native/packages/`. |
+| `run.rs` | `build`: the Android patches (with `launch_screen.rs`, `downloads.rs`, `cookies.rs`), signing, the build's environment, and copying packages to `native/packages/`. |
 | `dev.rs` | The Android `dev`, and what both targets share: the framework's development server, `adb reverse`, the debug shell that opens it (built once, by fingerprint), `dev.json` by target, and the sessions in `status`. |
 | `window.rs` | The Windows `dev`: the debug shell built with `cargo build`, the window started as its own process and known by pid and image name, and its `screenshot`, `open` and `logs`. |
 | `progress.rs` | `build.json` and `build.log` while a build runs, the concurrent-build guard, `status`, and the piped child output. |
@@ -64,8 +64,9 @@ Tests live in `src/tests/`, one file per module.
 3. Nothing here installs anything. `doctor` names what is missing, why it is
    needed, and the command that supplies it; the person whose machine it is
    runs that command. No SDK download, no global toolchain change.
-4. The embedded server binds `127.0.0.1` on an OS-assigned port and there is no
-   API to bind anything else. A packaged application on `0.0.0.0` is a
+4. The embedded server binds `127.0.0.1` on the port of the last launch
+   (`ports` in the data directory), or on one the OS assigns when that is
+   taken, and there is no API to bind anything else. A packaged application on `0.0.0.0` is a
    signed-in session offered to the user's network. Its pages are served from
    the installation's own host, `app-<random>.localhost`
    (`rahti_native::installation_host`, generated at first launch, kept beside
@@ -156,7 +157,9 @@ Tests live in `src/tests/`, one file per module.
     bar, where it cannot be tapped), the launch screen (`launch_screen.rs`:
     a launch is otherwise a white window, then a blank WebView, then the
     page), downloads (`downloads.rs`: a WebView drops a download it has
-    no listener for), and the bridge (`android_bridge.rs`: `RahtiBridge.kt`,
+    no listener for), cookies (`cookies.rs`: a WebView writes them to disk
+    every thirty seconds, so a session set just before the application was
+    left was lost), and the bridge (`android_bridge.rs`: `RahtiBridge.kt`,
     the notification's silhouette icon, and the Firebase Gradle wiring when
     `native/google-services.json` is there, removed when it is not). All are
     idempotent and all refuse to guess at a project
@@ -254,7 +257,7 @@ runtime's integration tests. It is a dev-dependency, not something linked into
 a packaged application. The path is what makes those tests build today; the
 version is what makes the published dev-dependency resolvable.
 
-It requires `0.3.12`, matching the current publishing checkout. The path names
+It requires `0.4.0`, matching the current publishing checkout. The path names
 `../rahti`, not `../rahti-dev` where framework work happens: what these tests
 run against should be what actually ships. That release has to land before
 this package can. See `PUBLISHING.md`.

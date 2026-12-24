@@ -104,6 +104,7 @@ pub fn examine(
     release: bool,
 ) -> Vec<Finding> {
     let mut findings = vec![shared_startup(project), native_shell(project), tauri_cli()];
+    findings.extend(shell_release(project));
     findings.extend(shell_agreement(project, config));
     findings.extend(launcher_icons(project));
     findings.extend(release_database(config, release));
@@ -222,6 +223,56 @@ fn launcher_icons(project: &Project) -> Option<Finding> {
 
 /// Whether the shell's files still say what `rahti.native.json` says.
 ///
+/// Whether the shell builds against the `rahti-native` this tool writes for.
+///
+/// `init` carries the version into `native/Cargo.toml` and leaves an edited
+/// one alone, so a shell with one dependency of its own stays on the release
+/// before. That release brings its own `rahti` beside the application's, and
+/// the build ends in type errors that name neither.
+pub(crate) fn shell_release(project: &Project) -> Option<Finding> {
+    let wanted = crate::shell::NATIVE_VERSION;
+    let manifest = std::fs::read_to_string(project.native_dir().join("Cargo.toml")).ok()?;
+    let found = native_requirement(&manifest)?;
+    // What Cargo treats as one release line: `0.4` of `0.4.2`.
+    let line = |version: &str| -> Vec<String> {
+        version
+            .trim_start_matches(['^', '=', '~', ' '])
+            .split('.')
+            .take(2)
+            .map(str::to_string)
+            .collect()
+    };
+    if line(&found) == line(wanted) {
+        return Some(Finding::ok("rahti-native release", found));
+    }
+    Some(Finding::missing(
+        "rahti-native release",
+        format!(
+            "native/Cargo.toml asks for rahti-native {found}, and this tool writes a shell for {wanted}.\n   \
+             Fix: set `rahti-native = {{ version = \"{wanted}\" }}` there, or run\n   \
+             cargo rahti native init --force, which does not keep what it replaces."
+        ),
+    ))
+}
+
+/// The version `native/Cargo.toml` asks `rahti-native` for, or `None` when it
+/// names a path and no version.
+fn native_requirement(manifest: &str) -> Option<String> {
+    let value = manifest.lines().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        (name.trim() == "rahti-native").then(|| value.trim())
+    })?;
+    let version = match value.strip_prefix('{') {
+        Some(table) => table
+            .split_once("version")?
+            .1
+            .trim_start()
+            .strip_prefix('=')?,
+        None => value,
+    };
+    Some(version.split('"').nth(1)?.to_string())
+}
+
 /// `init` carries these values into the shell, and rightly leaves a file you
 /// edited alone. So after a rename an edited shell keeps the old name, and the
 /// only trace is one line in the output of the `init` that kept it.

@@ -16,9 +16,9 @@
 //! commands to the one `http://127.0.0.1:<port>` origin its window opens on,
 //! which here is this address.
 //!
-//! What it is not is the package. The application's origin is stable here and
-//! new on every launch of a package, its database is this machine's, and
-//! nothing was compiled for Android. `build --device` remains the proof.
+//! What it is not is the package. The application's origin is this address and
+//! not the installation's own, its database is this machine's, and nothing was
+//! compiled for Android. `build --device` remains the proof.
 //!
 //! ## For whoever is not watching
 //!

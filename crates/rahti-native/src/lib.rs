@@ -42,7 +42,7 @@
 //! paths.apply_environment(&paths.public());
 //!
 //! // 3. Bind first, so the port is real before anything is told to go there.
-//! let server = EmbeddedServer::bind().await?;
+//! let server = EmbeddedServer::bind(&paths).await?;
 //! let url = server.base_url();
 //!
 //! // 4. Serve, then create the window. Never the other way round.
@@ -100,7 +100,7 @@ pub use host::{HOST_FILE, installation_host, is_installation_host};
 pub use paths::{ASSET_STAMP, AppPaths, EmbeddedAsset, stage_embedded_assets, stage_public_assets};
 pub use platform::Platform;
 pub use secret::{SECRET_FILE, install_session_secret, session_secret};
-pub use server::{EmbeddedServer, RunningServer};
+pub use server::{EmbeddedServer, PORTS_FILE, RunningServer};
 
 /// Turn off every development affordance, for a package that is being shipped.
 ///

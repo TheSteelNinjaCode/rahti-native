@@ -138,6 +138,44 @@ fn a_stale_tauri_conf_is_named_too() {
 }
 
 #[test]
+fn a_shell_kept_on_another_release_is_not_ready() {
+    let project = shell_project("release", "", "{}");
+    let native = project.native_dir();
+    let asks = |line: &str| {
+        std::fs::write(
+            native.join("Cargo.toml"),
+            format!("[dependencies]\n{line}\n"),
+        )
+        .unwrap();
+        crate::doctor::shell_release(&project)
+    };
+
+    let old = asks("rahti-native = { version = \"0.1.9\" }").expect("a finding");
+    assert!(crate::doctor::blocked(&[old]));
+    let old = asks("rahti-native = \"0.1.9\"").expect("a finding");
+    assert!(
+        old.advice.contains("asks for rahti-native 0.1.9"),
+        "{}",
+        old.advice
+    );
+    assert!(
+        old.advice.contains(env!("CARGO_PKG_VERSION")),
+        "{}",
+        old.advice
+    );
+
+    let current = format!(
+        "rahti-native = {{ version = \"{}\" }}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let current = asks(&current).expect("a finding");
+    assert!(!crate::doctor::blocked(&[current]));
+
+    // A checkout beside the project is the version it is.
+    assert!(asks("rahti-native = { path = \"../../rahti-native/crates/rahti-native\" }").is_none());
+}
+
+#[test]
 fn doctor_json_is_a_decision_rather_than_a_report() {
     let ready = to_json(&[Finding::warning("adb", "Not on PATH.\n   Add it.")]);
     assert_eq!(ready["ready"], true);

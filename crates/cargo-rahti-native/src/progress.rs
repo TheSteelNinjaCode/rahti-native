@@ -513,35 +513,72 @@ pub(crate) fn tail(log: &Path, count: usize) -> Vec<String> {
         .collect()
 }
 
-/// Stop the children this process starts from inheriting its own standard
-/// handles.
+/// Stop the children this process starts from inheriting the handles it was
+/// started with.
 ///
 /// The other half of [`run_logged`]: a child given a pipe still inherits every
-/// *other* inheritable handle, and this process's stdout — the agent's or the
-/// terminal's pipe — is one. Rust duplicates a handle it is asked to pass on
-/// explicitly (`Stdio::inherit`), so marking the originals does not stop a
-/// command that inherits the terminal on purpose.
+/// *other* inheritable handle, and the caller's output pipe, the agent's or
+/// the terminal's, is one. A daemon that a command leaves behind (adb's
+/// server, Gradle's) then holds that pipe open, and whoever reads it waits
+/// long after this process ended.
+///
+/// The standard handles are not all of them. `cargo rahti native` reaches this
+/// process through two others, and each hands down its own copy of the pipe
+/// under a number nothing here is told. So every handle is asked, and this
+/// runs first, when the only inheritable ones are those that came from
+/// outside. Rust duplicates a handle it is asked to pass on explicitly
+/// (`Stdio::inherit`), so a command that inherits the terminal on purpose
+/// still does.
 #[cfg(windows)]
-pub(crate) fn keep_std_handles_to_ourselves() {
-    type Handle = *mut core::ffi::c_void;
-    unsafe extern "system" {
-        fn GetStdHandle(which: u32) -> Handle;
-        fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
-    }
-    const HANDLE_FLAG_INHERIT: u32 = 1;
-    // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE: -10, -11, -12.
-    for which in [-10i32, -11, -12] {
-        // SAFETY: both are plain kernel32 calls on this process's own standard
-        // handles. A null or invalid handle makes SetHandleInformation fail,
-        // which is ignored: nothing is changed in that case.
-        unsafe {
-            let handle = GetStdHandle(which as u32);
-            if !handle.is_null() && handle as isize != -1 {
-                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
-            }
+pub(crate) fn keep_inherited_handles() {
+    /// Handles are numbered in fours from the bottom, and a process that has
+    /// just started holds a few hundred.
+    const HIGHEST: usize = 0x4000;
+
+    for handle in (4..HIGHEST).step_by(4) {
+        if is_inheritable(handle) {
+            set_inheritable(handle, false);
         }
     }
 }
 
+#[cfg(windows)]
+type Handle = *mut core::ffi::c_void;
+
+#[cfg(windows)]
+const HANDLE_FLAG_INHERIT: u32 = 1;
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn GetHandleInformation(handle: Handle, flags: *mut u32) -> i32;
+    fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
+}
+
+/// Say whether a child of this process gets `handle`.
+#[cfg(windows)]
+pub(crate) fn set_inheritable(handle: usize, inheritable: bool) {
+    // SAFETY: a plain kernel32 call that changes one flag of a handle this
+    // process holds. A failure changes nothing.
+    unsafe {
+        SetHandleInformation(
+            handle as Handle,
+            HANDLE_FLAG_INHERIT,
+            u32::from(inheritable),
+        )
+    };
+}
+
+/// Whether a child of this process would get `handle`. A number that is no
+/// handle is answered by the call failing.
+#[cfg(windows)]
+pub(crate) fn is_inheritable(handle: usize) -> bool {
+    let mut flags = 0;
+    // SAFETY: `flags` outlives the call, and an invalid handle only makes it
+    // fail.
+    unsafe {
+        GetHandleInformation(handle as Handle, &mut flags) != 0 && flags & HANDLE_FLAG_INHERIT != 0
+    }
+}
+
 #[cfg(not(windows))]
-pub(crate) fn keep_std_handles_to_ourselves() {}
+pub(crate) fn keep_inherited_handles() {}

@@ -4,9 +4,24 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{any, get};
 
-use crate::server::EmbeddedServer;
+use super::TempDir;
+use crate::paths::AppPaths;
+use crate::server::{EmbeddedServer, PORTS_FILE};
+
+/// An installation of its own, so that no test meets another's port.
+fn installed(temp: &TempDir) -> AppPaths {
+    let paths = AppPaths::from_host(
+        "com.example.ports",
+        temp.path().join("data"),
+        temp.path().join("cache"),
+        temp.path().join("resources"),
+    )
+    .expect("paths");
+    paths.prepare().expect("the directories");
+    paths
+}
 
 fn hello() -> Router {
     Router::new().route("/", get(|| async { "hello" }))
@@ -33,7 +48,10 @@ async fn fetch(addr: std::net::SocketAddr, path: &str) -> std::io::Result<String
 async fn the_listener_is_loopback_only() {
     // The rule a packaged application must not break: a server on `0.0.0.0`
     // is a signed-in session offered to the user's network.
-    let server = EmbeddedServer::bind().await.expect("a loopback listener");
+    let temp = TempDir::new("server");
+    let server = EmbeddedServer::bind(&installed(&temp))
+        .await
+        .expect("a loopback listener");
     let addr = server.addr();
 
     assert!(addr.ip().is_loopback(), "bound {addr}");
@@ -42,19 +60,99 @@ async fn the_listener_is_loopback_only() {
 }
 
 #[tokio::test]
-async fn the_port_is_assigned_by_the_operating_system() {
-    let one = EmbeddedServer::bind().await.expect("a listener");
-    let two = EmbeddedServer::bind().await.expect("a second listener");
+async fn an_installation_keeps_its_port() {
+    let temp = TempDir::new("ports");
+    let paths = installed(&temp);
 
-    assert_ne!(one.port(), 0, "port 0 is a request, not an assignment");
-    // Two copies of the application can run at once, which a fixed port would
-    // not allow.
-    assert_ne!(one.port(), two.port());
+    let first = EmbeddedServer::bind(&paths).await.expect("a listener");
+    let port = first.port();
+    assert_ne!(port, 0, "port 0 is a request, not an assignment");
+
+    // Served, visited and closed, as a launch is.
+    let running = first.serve(hello());
+    running.wait_until_ready().await.expect("a ready server");
+    fetch(running.addr(), "/").await.expect("an answer");
+    running.shutdown(Duration::from_secs(1)).await.unwrap();
+
+    let next = EmbeddedServer::bind(&paths).await.expect("a listener");
+    assert_eq!(next.port(), port);
+}
+
+#[tokio::test]
+async fn a_second_copy_runs_and_does_not_take_the_first_ones_port() {
+    let temp = TempDir::new("ports");
+    let paths = installed(&temp);
+
+    let first = EmbeddedServer::bind(&paths).await.expect("a listener");
+    let second = EmbeddedServer::bind(&paths).await.expect("a second one");
+    let (one, two) = (first.port(), second.port());
+    assert_ne!(one, two);
+    drop((first, second));
+
+    // Each comes back to its own origin, in the order they are opened.
+    let first = EmbeddedServer::bind(&paths).await.expect("a listener");
+    let second = EmbeddedServer::bind(&paths).await.expect("a second one");
+    assert_eq!((first.port(), second.port()), (one, two));
+}
+
+#[tokio::test]
+async fn a_port_another_program_holds_is_returned_to_when_it_is_free() {
+    let temp = TempDir::new("ports");
+    let paths = installed(&temp);
+    let port = EmbeddedServer::bind(&paths).await.unwrap().port();
+
+    let other = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .expect("the port is free");
+    let elsewhere = EmbeddedServer::bind(&paths).await.expect("another port");
+    assert_ne!(elsewhere.port(), port);
+    drop((other, elsewhere));
+
+    assert_eq!(EmbeddedServer::bind(&paths).await.unwrap().port(), port);
+}
+
+#[tokio::test]
+async fn a_ports_file_that_says_nothing_useful_is_written_over() {
+    let temp = TempDir::new("ports");
+    let paths = installed(&temp);
+    let file = paths.data().join(PORTS_FILE);
+    std::fs::write(&file, "0\n70000\nnot a port\n-1\n").unwrap();
+
+    let port = EmbeddedServer::bind(&paths).await.unwrap().port();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{port}\n"));
+}
+
+#[tokio::test]
+async fn the_ports_kept_do_not_grow_with_every_copy() {
+    let temp = TempDir::new("ports");
+    let paths = installed(&temp);
+
+    let mut open = Vec::new();
+    for _ in 0..7 {
+        open.push(EmbeddedServer::bind(&paths).await.expect("a listener"));
+    }
+    let kept = std::fs::read_to_string(paths.data().join(PORTS_FILE)).unwrap();
+    let kept: Vec<u16> = kept.lines().map(|line| line.parse().unwrap()).collect();
+    assert_eq!(kept.len(), 4);
+    assert_eq!(kept[0], open[0].port());
+}
+
+#[tokio::test]
+async fn a_port_that_cannot_be_kept_does_not_stop_the_application() {
+    let temp = TempDir::new("ports");
+    let paths = installed(&temp);
+    // A directory where the file goes, so it can be neither read nor written.
+    std::fs::create_dir(paths.data().join(PORTS_FILE)).unwrap();
+
+    EmbeddedServer::bind(&paths).await.expect("a listener");
 }
 
 #[tokio::test]
 async fn the_base_url_names_the_port_that_actually_bound() {
-    let server = EmbeddedServer::bind().await.expect("a listener");
+    let temp = TempDir::new("server");
+    let server = EmbeddedServer::bind(&installed(&temp))
+        .await
+        .expect("a listener");
     assert_eq!(
         server.base_url(),
         format!("http://127.0.0.1:{}", server.addr().port())
@@ -66,7 +164,10 @@ async fn the_base_url_names_the_port_that_actually_bound() {
 
 #[tokio::test]
 async fn the_origin_is_the_installations_host_on_the_port_that_bound() {
-    let server = EmbeddedServer::bind().await.expect("a listener");
+    let temp = TempDir::new("server");
+    let server = EmbeddedServer::bind(&installed(&temp))
+        .await
+        .expect("a listener");
     let host = "app-0123456789abcdef0123456789abcdef.localhost";
     assert_eq!(
         server.origin(host),
@@ -80,7 +181,10 @@ async fn the_origin_is_the_installations_host_on_the_port_that_bound() {
 async fn the_port_accepts_before_anything_is_told_to_go_there() {
     // The startup race, and why `bind` is the only constructor: a URL from
     // this module names a socket that is already queueing connections.
-    let server = EmbeddedServer::bind().await.expect("a listener");
+    let temp = TempDir::new("server");
+    let server = EmbeddedServer::bind(&installed(&temp))
+        .await
+        .expect("a listener");
     let addr = server.addr();
 
     assert!(
@@ -103,7 +207,10 @@ async fn the_port_accepts_before_anything_is_told_to_go_there() {
 
 #[tokio::test]
 async fn a_shutdown_stops_the_server_accepting() {
-    let server = EmbeddedServer::bind().await.expect("a listener");
+    let temp = TempDir::new("server");
+    let server = EmbeddedServer::bind(&installed(&temp))
+        .await
+        .expect("a listener");
     let addr = server.addr();
     let running = server.serve(hello());
     running.wait_until_ready().await.expect("a ready server");
@@ -126,12 +233,52 @@ async fn a_shutdown_stops_the_server_accepting() {
     assert!(stopped, "the server was still answering after shutdown");
 }
 
+/// A page left right after a click, or a window closed then, still has its
+/// change made. A page that was only loading is let go.
+#[tokio::test]
+async fn a_change_is_finished_for_a_page_that_left() {
+    use std::sync::{Arc, Mutex};
+    use tokio::io::AsyncWriteExt;
+
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let store = saved.clone();
+    let router = Router::new().route(
+        "/",
+        any(move |method: axum::http::Method| async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            store.lock().unwrap().push(method.to_string());
+        }),
+    );
+    let temp = TempDir::new("server");
+    let server = EmbeddedServer::bind(&installed(&temp))
+        .await
+        .expect("a listener");
+    let addr = server.addr();
+    let running = server.serve(router);
+
+    for method in ["GET", "POST"] {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!("{method} / HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    running
+        .shutdown(Duration::from_secs(5))
+        .await
+        .expect("a clean stop");
+    assert_eq!(*saved.lock().unwrap(), ["POST"]);
+}
+
 #[tokio::test]
 async fn dropping_the_handle_stops_the_server_too() {
     // Android can destroy the process without giving anything the chance to
     // run a shutdown. A serve task that outlived its handle would hold the
     // socket into the next launch.
-    let server = EmbeddedServer::bind().await.expect("a listener");
+    let temp = TempDir::new("server");
+    let server = EmbeddedServer::bind(&installed(&temp))
+        .await
+        .expect("a listener");
     let addr = server.addr();
 
     {
@@ -164,7 +311,10 @@ async fn a_bounded_shutdown_gives_up_rather_than_hanging() {
         }),
     );
 
-    let server = EmbeddedServer::bind().await.expect("a listener");
+    let temp = TempDir::new("server");
+    let server = EmbeddedServer::bind(&installed(&temp))
+        .await
+        .expect("a listener");
     let addr = server.addr();
     let running = server.serve(router);
     running.wait_until_ready().await.expect("a ready server");

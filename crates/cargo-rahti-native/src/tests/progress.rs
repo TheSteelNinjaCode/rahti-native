@@ -142,6 +142,25 @@ fn the_log_has_no_terminal_colour_codes() {
     );
 }
 
+/// The caller's pipe, handed down under a number this process is not told, is
+/// what a daemon left behind would hold open.
+#[cfg(windows)]
+#[test]
+fn an_inheritable_handle_is_seen_and_kept() {
+    use std::os::windows::io::AsRawHandle;
+
+    let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+    let handle = file.as_raw_handle() as usize;
+    progress::set_inheritable(handle, true);
+    assert!(progress::is_inheritable(handle));
+
+    // One handle, not `keep_inherited_handles`: the other tests here are
+    // starting children of their own.
+    progress::set_inheritable(handle, false);
+    assert!(!progress::is_inheritable(handle));
+    assert!(!progress::is_inheritable(0));
+}
+
 #[test]
 fn a_logged_command_is_shown_kept_and_read_line_by_line() {
     let fixture = Fixture::new();

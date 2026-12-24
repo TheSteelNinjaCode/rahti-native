@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::{get, post};
-use rahti::{Html, RpcFile, RpcStream, html, rpc};
-use rahti_native::{EmbeddedServer, LAUNCH_PARAM, LaunchToken, RunningServer};
+use rahti::{Html, RpcFile, TypedRpcStream, html, rpc};
+use rahti_native::{AppPaths, EmbeddedServer, LAUNCH_PARAM, LaunchToken, RunningServer};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 // ------------------------------------------------------------- the app
@@ -68,8 +68,8 @@ async fn greet(name: String) -> String {
 
 /// A streaming rpc — the chunked path.
 #[rpc]
-async fn count(to: usize) -> rahti::Result<RpcStream> {
-    let (send, stream) = RpcStream::channel(8);
+async fn count(to: usize) -> rahti::Result<TypedRpcStream<usize>> {
+    let (send, stream) = TypedRpcStream::channel(8);
     tokio::spawn(async move {
         for at in 1..=to {
             if !send.send(&at).await {
@@ -104,6 +104,20 @@ async fn rpcs(request: axum::extract::Request) -> axum::response::Response {
         "receive" => __rahti_rpc_receive(request).await,
         other => rahti::rpc_unknown(other),
     }
+}
+
+/// The directories of an installation, inside a test's own.
+fn installed(temp: &TempDir) -> AppPaths {
+    let root = temp.path().join("installation");
+    let paths = AppPaths::from_host(
+        "com.example.embedded",
+        root.join("data"),
+        root.join("cache"),
+        root.join("resources"),
+    )
+    .expect("paths");
+    paths.prepare().expect("the directories");
+    paths
 }
 
 /// The router, with the layers codegen emits and the two a native shell adds.
@@ -157,7 +171,9 @@ impl Packaged {
         std::fs::create_dir_all(assets.path().join("js")).unwrap();
         std::fs::write(assets.path().join("js/main.js"), "the runtime").unwrap();
 
-        let server = EmbeddedServer::bind().await.expect("a loopback listener");
+        let server = EmbeddedServer::bind(&installed(&assets))
+            .await
+            .expect("a loopback listener");
         let addr = server.addr();
         let origin = server.origin(HOST);
         let server = server.serve(router(assets.path(), &origin));
@@ -696,7 +712,9 @@ async fn no_cookie_is_shared_with_another_host() {
     // `localhost` is a name every program on the machine can serve under.
     let exclusive = ONE_AT_A_TIME.lock().await;
     let assets = TempDir::new("assets");
-    let server = EmbeddedServer::bind().await.expect("a loopback listener");
+    let server = EmbeddedServer::bind(&installed(&assets))
+        .await
+        .expect("a loopback listener");
     let addr = server.addr();
     let origin = server.origin(HOST);
     let server = server.serve(router(assets.path(), &origin));

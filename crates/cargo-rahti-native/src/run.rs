@@ -549,6 +549,7 @@ fn ensure_android_project(
     // After the insets: an older activity has no `onCreate` until they add it.
     crate::launch_screen::install(&generated, &config.android.splash)?;
     crate::downloads::install(&generated)?;
+    crate::cookies::install(&generated)?;
     // Before Gradle, which would fail on it minutes in and name no file.
     if let Some(problem) =
         crate::android_bridge::push_problem(&project.native_dir(), &config.identifier)
